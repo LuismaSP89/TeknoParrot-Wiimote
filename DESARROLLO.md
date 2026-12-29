@@ -184,25 +184,18 @@ bits cambian en ese trozo de memoria y al cerrar el juego deja en el registro la
 observada (byte, bit x veces que ha cambiado)". Pidiendo al usuario una partida concreta ("deja que
 te golpeen tres veces sin disparar") se ve qué bit corresponde a qué.
 
-Estado de los golpes (29 de diciembre de 2026, tras las pruebas del autor): Scarlet Dawn, confirmado
-(la vida que baja). En los tres de RPCS3 no se sabe dónde está la vida (ni U-Shoot lo sabe): en
-Sailor Zombie y Dark Escape se usan como golpe la butaca vibratoria y el chorro de aire de la
-cabina, **sin confirmar**; en Deadstorm Pirates solo se conoce el arma y la ficha lleva un `observa`
-para averiguar más. En Luigi's Mansion el aviso de fantasma capturado (+44/+48) no saltó en una
-partida real con capturas; se ha añadido la vida que baja y un `observa` de esa estructura.
+Estado tras las pruebas del autor con los juegos reales (29 de diciembre de 2026):
 
-Fichas actuales (diciembre de 2026): `LuigisMansion`, `HOTDSD` (solo la versión SDET), y los tres de
-System 357 sobre RPCS3 (`DSPS`, `AKB48`, `DarkEscape4D`; ahí las direcciones son de la memoria de
-la consola emulada, que RPCS3 coloca a partir de 0x300000000, y no dependen de la versión de
-rpcs3.exe). Las direcciones salen de DemulShooter y de su sucesor U-Shoot, de argonlefou
-(U-Shoot es GPL-3.0: **se toman las direcciones como dato y se cita, no se copia código**).
-
-Para añadir un juego: mirar si U-Shoot lo tiene (`U-Shoot/Games/Game_*.cs`, método
-`UpdateOutputValues`) y pasar a una ficha lo que lea **sin inyectar código**. Lo que U-Shoot saca
-con "code caves" (código inyectado en el juego: por ejemplo el retroceso de Silent Hill) aquí no se
-puede usar. Pendientes conocidos: Silent Hill (solo sería legible la vida, es un `float` tras
-punteros de 32 bits, que el lector actual no sabe leer) y House of the Dead 4 (el `hod4Mn_HD.elf`
-del autor no es ninguna de las revisiones que U-Shoot conoce).
+- Scarlet Dawn: disparos y golpes confirmados ("perfecto").
+- Luigi's Mansion: motor del aspirador confirmado. El aviso de fantasma capturado (+44/+48) no
+  saltó en una partida real con capturas; la vida que baja está añadida y sin confirmar.
+- Deadstorm Pirates, Sailor Zombie, Dark Escape 4D (RPCS3): el arma vibra por bala, confirmado.
+  **Ninguno vibra al recibir un golpe**: la cabina no lo hacía (en Deadstorm, cuatro golpes sin
+  disparar no cambiaron ni un bit de las salidas) y la vida no se sabe dónde está (U-Shoot tampoco
+  la tiene). La butaca vibratoria y el chorro de aire de Sailor Zombie y Dark Escape, que en la
+  ficha van como `golpe`, resultaron ser **los sustos** del juego, no los golpes; se dejan porque es
+  lo que hacía la máquina. Para vibrar con los golpes habría que localizar la vida en la memoria de
+  RPCS3 (una búsqueda de "valores que solo bajan N veces"), cosa que no está hecha.
 
 Cómo se usa en `TpBridge`:
 

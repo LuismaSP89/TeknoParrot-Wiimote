@@ -144,7 +144,8 @@ golpe2 = baja [base+3087750]+43C
 ; dos bits por jugador cada vez que el arma tiene que vibrar (cada bala). La vida de los jugadores no
 ; se sabe dónde está; lo que sí anota el juego son los otros efectos de la cabina: en Sailor Zombie y
 ; Dark Escape, la butaca que vibra (dos bits, común a los dos jugadores) y el chorro de aire a la cara
-; de cada jugador. Se usan como golpe.
+; de cada jugador. Van como golpe (vibración seguida), pero en las pruebas resultaron ser los sustos
+; del juego, no los golpes recibidos: ninguno de los tres vibra al recibir daño.
 ; Deadstorm Pirates (de este no se conoce más que el arma: la línea observa es para averiguar el resto)
 [Memoria.DSPS]
 proceso = rpcs3
