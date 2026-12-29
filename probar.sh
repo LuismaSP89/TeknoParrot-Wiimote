@@ -3,7 +3,10 @@
 cd "$(dirname "$0")/src" || exit 1
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 D="${DOTNET_EXE:-../../tools/dotnet-sdk-8.0.428/dotnet.exe}"; [ -x "$D" ] || D=dotnet
-"$D" build Tests/TPWiimote.Tests.csproj -c Release -v q 2>&1 | grep -E "error|Compil" | sed 's/\[C:.*//' | sort -u
+B="$("$D" build Tests/TPWiimote.Tests.csproj -c Release -v q 2>&1 | grep -E "error|Compil" | sed 's/\[C:.*//' | sort -u)"
+echo "$B"
+# si no compila, no se prueba: los binarios que quedan son los de antes y darían un resultado falso
+if echo "$B" | grep -q "error"; then echo "NO COMPILA: no se han pasado las pruebas"; exit 1; fi
 W="${TPW_TRABAJO:-$(cd .. && pwd)/.pruebas/trabajo}"; mkdir -p "$(dirname "$W")"
 n=${1:-1}; i=1
 while [ $i -le $n ]; do

@@ -154,7 +154,7 @@ internal static class Program
         luigi.Sample(t += 1);
         Check(memory.Reads == reads, "no lee más a menudo de lo necesario (cada 3 ms como mucho)");
         luigi.Sample(t += 10);
-        Check(memory.Reads - reads <= 8, "los punteros compartidos se leen una sola vez por pasada (" + (memory.Reads - reads) + " lecturas para 4 señales)");
+        Check(memory.Reads - reads <= 10, "los punteros compartidos se leen una sola vez por pasada (" + (memory.Reads - reads) + " lecturas para 6 señales y el trozo observado)");
         memory.Alive = false; luigi.Sample(t += 1500);
         Check(!luigi.Attached && memory.Disposed && !luigi.Motor(1), "si el juego se cierra, se suelta su memoria y el motor queda apagado");
         Check(luigi.Summary() is { } summary && summary.Contains("motor2 1 veces") && summary.Contains("golpe1 2"), "resumen para el registro: " + luigi.Summary());
@@ -205,6 +205,45 @@ internal static class Program
         memory[0x301348658] = 0x80 | 0x20; storm.Sample(t += 10);
         Check(storm.Shots(0) == 2 && storm.Shots(1) == 1, "cambia: un aviso por cada alternancia, con la máscara de cada jugador (J1 " + storm.Shots(0) + ", J2 " + storm.Shots(1) + ")");
         storm.Dispose();
+
+        // Golpes: varias señales en una clave, y vibración seguida mientras dura una señal de nivel
+        var zombie = GameSignals.FromIni(empty, "AKB48")!;
+        memory = new FakeMemory();
+        for (ulong a = 0; a < 0x18; a++) memory[0x300D92248 + a] = 0;
+        zombie.Attach(memory);
+        zombie.Sample(t += 10);
+        memory[0x300D92249] = 0x80 | 0x04; zombie.Sample(t += 10);          // la butaca vibra (y una lámpara encendida, que no cuenta)
+        bool seatBoth = zombie.Hits(0) == 1 && zombie.Hits(1) == 1 && zombie.HitHeld(0) && zombie.HitHeld(1);
+        zombie.Sample(t += 400);
+        bool still = zombie.HitHeld(0);
+        zombie.Sample(t += 700);
+        bool capped = !zombie.HitHeld(0);
+        memory[0x300D92249] = 0x80; zombie.Sample(t += 10);
+        memory[0x300D92248] = 0x08; zombie.Sample(t += 10);                 // aire a la cara del jugador 1
+        bool airOne = zombie.Hits(0) == 2 && zombie.Hits(1) == 1 && zombie.HitHeld(0) && !zombie.HitHeld(1);
+        memory[0x300D92248] = 0x00; zombie.Sample(t += 10);
+        Check(seatBoth && still && capped && airOne && !zombie.HitHeld(0),
+            "golpe: la butaca avisa a los dos jugadores y el aire solo al suyo; vibra seguido mientras dura la señal, un segundo como mucho");
+        string seen2 = zombie.Observed() ?? "";
+        Check(seen2.Contains("+00 b3x2") && seen2.Contains("+01 b7x1 b2x2") && !seen2.Contains("+02"),
+            "observa: deja en el registro qué bits han cambiado y cuántas veces (" + seen2 + ")");
+        Check((zombie.Summary() ?? "").Contains("golpe1(2) 1"), "resumen con varias señales por clave: " + zombie.Summary());
+        zombie.Dispose();
+
+        // Luigi's Mansion: también es un golpe perder vida
+        var hurt = GameSignals.FromIni(empty, "LuigisMansion")!;
+        memory = new FakeMemory();
+        memory.Luigi();
+        hurt.Attach(memory);
+        hurt.Sample(t += 10);
+        memory.Pointer(memory.Base + 0x4FB0C0, 0x21000000); memory.Pointer(0x21000000 + 0x48, 0x21001000);
+        memory[0x21001000 + 0x550] = 5; hurt.Sample(t += 10);                // empieza la partida: no es un golpe
+        memory[0x21001000 + 0x550] = 4; hurt.Sample(t += 10);
+        Check(hurt.Hits(0) == 1 && hurt.Hits(1) == 0 && !hurt.HitHeld(0), "Luigi's Mansion: perder vida es un golpe, y empezar la partida no (" + hurt.Hits(0) + ")");
+        Check(hurt.Observed() == "no se ha podido leer", "observa: si el trozo de memoria no se puede leer, se dice");
+        hurt.Dispose();
+        var sloppy = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\nobserva = 100000\ngolpe1 = 100000, zz"), "X")!;
+        Check(sloppy.Errors.Count == 2 && sloppy.Count == 1, "observa sin tamaño y una señal mal escrita de una lista se avisan (" + sloppy.Errors.Count + " errores, " + sloppy.Count + " señal)");
 
         // Fichas escritas por el usuario
         var ini = Ini.Parse("[Memoria.DSPS]\nproceso = otro.exe\nmotor3 = 0x1000 + 20 - 8 & 0F\n[Memoria.Raro]\nproceso = x\nmotor1 = [base+10\ndisparo9 = 100\ncosa1 = 100\ngolpe2 = baja zz\nmotor2 = cambia 500000 & 3\n" +

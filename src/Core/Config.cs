@@ -313,6 +313,10 @@ botones = A, B
 ;   jugando1 = dirección        las señales de ese jugador solo cuentan si ese byte no es 0
 ;   jugando  = dirección        lo mismo para todos los jugadores a la vez
 ;   md5      = MD5 del ejecutable para el que vale la ficha (opcional; varios, separados por comas)
+;   observa  = dirección, bytes  para investigar: cuenta qué bits cambian en ese trozo de memoria y
+;                               lo deja en TPWiimote.log al cerrar el juego (no hace vibrar nada)
+; motorN, disparoN y golpeN admiten varias señales separadas por comas. Un golpe sin ""cambia"", ""baja""
+; ni ""sube"" vibra seguido mientras su señal siga activa (un segundo como mucho).
 ; Delante de la dirección puede ir ""cambia"" (avisa cuando el valor cambia entre dos valores que no
 ; son 0), ""baja"" (avisa cuando disminuye: la vida) o ""sube"" (cuando aumenta: un contador de
 ; disparos); detrás, ""& máscara"". Los números van en hexadecimal, ""base"" es donde está cargado el

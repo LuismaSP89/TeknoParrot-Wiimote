@@ -56,9 +56,11 @@ Hay dos formas de vibrar, y TPWiimote elige sola:
  - La marca el juego. Las recreativas avisaban al arma de cuándo tenía que vibrar, y el juego lo
    sigue anotando en su memoria. En los juegos de los que se sabe dónde, TPWiimote lo lee de ahí
    (solo lee: no cambia nada del juego) y el mando vibra cuando lo pide el juego:
-      Luigi's Mansion                  el motor del aspirador y un golpe al capturar un fantasma
+      Luigi's Mansion                  el motor del aspirador y un golpe al perder vida
       House of the Dead Scarlet Dawn   cada disparo y cada golpe que recibes
-      Deadstorm Pirates, Sailor Zombie, Dark Escape 4D   la vibración del arma de la máquina
+      Deadstorm Pirates                la vibración del arma de la máquina (cada bala)
+      Sailor Zombie, Dark Escape 4D    la vibración del arma, y un golpe cuando en la máquina
+                                       vibraría la butaca o saldría el chorro de aire
    Vale para la versión del juego para la que se hizo cada ficha; con otra, o si la señal no
    aparece, se queda la vibración por botón. Solo vibra el mando de quien está jugando: uno que
    lleve 15 segundos sin tocarse no vibra con la demostración del juego.

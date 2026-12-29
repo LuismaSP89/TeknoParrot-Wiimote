@@ -100,6 +100,10 @@ public sealed class GameSignals : IDisposable
     ///   golpeN   = [método] dirección [&amp; máscara]   un pulso largo (golpe_ms) por cada aviso
     ///   jugandoN = dirección                          las señales del jugador N solo cuentan si ese byte no es 0
     ///   jugando  = dirección                          lo mismo para todos los jugadores a la vez
+    ///   observa  = dirección, cuántos bytes           (para investigar) cuenta qué bits cambian en ese trozo de
+    ///              memoria y lo deja en el registro al terminar la sesión; no hace vibrar nada
+    /// Un motorN, disparoN o golpeN admite varias señales separadas por comas: vale cualquiera de ellas.
+    /// Un golpe de método "nivel" vibra seguido mientras la señal siga activa (como mucho un segundo).
     /// N es el jugador (1 a 4). En la dirección se lee UN byte. Números en hexadecimal; "base" es donde
     /// está cargado el ejecutable; [x] es el puntero de 64 bits guardado en x. Métodos:
     ///   nivel   (por omisión) activa mientras el byte (con la máscara) no sea 0; como disparo/golpe, avisa al activarse
@@ -117,8 +121,10 @@ proceso = VACUUM
 md5 = 5120bbe464b35f4cc894238bd9f9e11b, 8ddfab1cd2140670d9437738c9c331c8, 63c70cf8b080c1972e9e753f258e9507
 motor1 = [[[base+4F6C98]]+18]+2C
 motor2 = [[[base+4F6C98]]+18]+30
-golpe1 = [[[base+4F6C98]]+18]+44
-golpe2 = [[[base+4F6C98]]+18]+48
+; golpe: el aviso de fantasma capturado (sin confirmar: en las pruebas no ha saltado) y la vida que baja
+golpe1 = [[[base+4F6C98]]+18]+44, baja [[base+4FB0C0]+48]+550
+golpe2 = [[[base+4F6C98]]+18]+48, baja [[base+4FB0C0]+48]+568
+observa = [[[base+4F6C98]]+18], 58
 
 ; The House of the Dead: Scarlet Dawn (versión SDET). El juego no expone la vibración del arma: un
 ; disparo es cada vez que sube su contador de disparos y un golpe cada vez que baja la vida. (La munición
@@ -135,28 +141,41 @@ golpe1 = baja [base+3087750]+364
 golpe2 = baja [base+3087750]+43C
 
 ; Juegos de System 357 (RPCS3): la memoria de la consola emulada empieza en 300000000. El juego alterna
-; dos bits por jugador cada vez que el arma tiene que vibrar (cada bala y cada golpe recibido)
-; Deadstorm Pirates
+; dos bits por jugador cada vez que el arma tiene que vibrar (cada bala). La vida de los jugadores no
+; se sabe dónde está; lo que sí anota el juego son los otros efectos de la cabina: en Sailor Zombie y
+; Dark Escape, la butaca que vibra (dos bits, común a los dos jugadores) y el chorro de aire a la cara
+; de cada jugador. Se usan como golpe.
+; Deadstorm Pirates (de este no se conoce más que el arma: la línea observa es para averiguar el resto)
 [Memoria.DSPS]
 proceso = rpcs3
 disparo1 = cambia 301348658 & C0
 disparo2 = cambia 301348658 & 30
+observa = 301348658, 18
 
 ; Sailor Zombie
 [Memoria.AKB48]
 proceso = rpcs3
 disparo1 = cambia 300D92248 & C0
 disparo2 = cambia 300D92248 & 30
+golpe1 = 300D92249 & 06, 300D92248 & 08
+golpe2 = 300D92249 & 06, 300D92248 & 04
+observa = 300D92248, 18
 
 ; Dark Escape 4D
 [Memoria.DarkEscape4D]
 proceso = rpcs3
 disparo1 = cambia 300987370 & C0
 disparo2 = cambia 300987370 & 30
+golpe1 = 300987371 & 06, 300987370 & 08
+golpe2 = 300987371 & 06, 300987370 & 04
+observa = 300987370, 18
 ";
 
     public const int Players = 4;
     private const ulong SampleEveryMs = 3;
+    /// <summary>Lo más que vibra seguido un golpe cuya señal se queda activa.</summary>
+    public const ulong HitHoldMs = 1000;
+    private const int WatchMax = 0x80;
 
     private enum Effect { Motor, Shot, Hit }
     private enum Method { Level, Changes, Drops, Rises }
@@ -188,6 +207,12 @@ disparo2 = cambia 300987370 & 30
     private ulong _lastSample, _nextAlive;
     private readonly bool[] _motor = new bool[Players];
     private readonly int[] _shots = new int[Players], _hits = new int[Players];
+    private readonly bool[] _hitHeld = new bool[Players];
+    private Address? _watch;
+    private byte[] _watchNow = Array.Empty<byte>(), _watchLast = Array.Empty<byte>();
+    private int[] _watchFlips = Array.Empty<int>();
+    private bool _watchValid;
+    private long _watchReads;
     private long _total;
 
     public string ProcessName { get; private set; } = "";
@@ -204,6 +229,8 @@ disparo2 = cambia 300987370 & 30
     public bool Motor(int player) => player >= 0 && player < Players && _motor[player];
     public int Shots(int player) => player >= 0 && player < Players ? _shots[player] : 0;
     public int Hits(int player) => player >= 0 && player < Players ? _hits[player] : 0;
+    /// <summary>¿Sigue activa ahora mismo una señal de golpe de ese jugador? (como mucho <see cref="HitHoldMs"/>)</summary>
+    public bool HitHeld(int player) => player >= 0 && player < Players && _hitHeld[player];
 
     /// <summary>¿Hay ficha para este perfil? La del ini del usuario manda sobre la incluida.</summary>
     public static GameSignals? FromIni(Ini userIni, string profileName)
@@ -229,6 +256,22 @@ disparo2 = cambia 300987370 & 30
                 catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
                 continue;
             }
+            if (key == "observa")
+            {
+                try
+                {
+                    int comma = value.LastIndexOf(',');
+                    if (comma < 0) throw new FormatException("falta \", cuántos bytes\"");
+                    int count = (int)Math.Min(Address.Hex(value[(comma + 1)..]), (ulong)WatchMax);
+                    if (count < 1) throw new FormatException("hay que observar al menos un byte");
+                    result._watch = Address.Parse(value[..comma]);
+                    result._watchNow = new byte[count];
+                    result._watchLast = new byte[count];
+                    result._watchFlips = new int[count * 8];
+                }
+                catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
+                continue;
+            }
             int digits = key.Length;
             while (digits > 0 && char.IsDigit(key[digits - 1])) digits--;
             string word = key[..digits];
@@ -245,8 +288,11 @@ disparo2 = cambia 300987370 & 30
                 else if (word == "disparo") effect = Effect.Shot;
                 else if (word == "golpe") effect = Effect.Hit;
                 else { result.Errors.Add("\"" + rawKey + "\": clave desconocida (valen proceso, motorN, disparoN, golpeN, jugandoN)"); continue; }
-                var signal = new Signal { Key = key, Effect = effect, Player = player - 1 };
-                string text = value.Trim();
+                int copy = 0;
+                foreach (var one in value.Split(','))
+                {
+                var signal = new Signal { Key = copy++ == 0 ? key : key + "(" + copy + ")", Effect = effect, Player = player - 1 };
+                string text = one.Trim();
                 int space = text.IndexOfAny(new[] { ' ', '\t' });
                 string first = (space < 0 ? text : text[..space]).ToLowerInvariant();
                 if (first is "nivel" or "cambia" or "baja" or "sube")
@@ -264,6 +310,7 @@ disparo2 = cambia 300987370 & 30
                 // un motor solo tiene sentido con una señal de nivel; con las otras, cada aviso es un pulso
                 if (signal.Effect == Effect.Motor && signal.Method != Method.Level) signal.Effect = Effect.Shot;
                 result._signals.Add(signal);
+                }
             }
             catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
         }
@@ -322,6 +369,7 @@ disparo2 = cambia 300987370 & 30
             for (int p = 0; p < Players; p++)
                 playing[p] = anyone && (_gates[p] == null || (_reader.Byte(_gates[p]!, out int gate) && gate != 0));
             Span<bool> motor = stackalloc bool[Players];
+            Span<bool> held = stackalloc bool[Players];
             foreach (var signal in _signals)
             {
                 int value = -1;
@@ -343,14 +391,41 @@ disparo2 = cambia 300987370 & 30
                     signal.Active = active;
                     motor[signal.Player] |= active;
                 }
-                else if (fired)
+                else
                 {
-                    signal.Events++;
-                    _total++;
-                    if (signal.Effect == Effect.Hit) _hits[signal.Player]++; else _shots[signal.Player]++;
+                    if (fired)
+                    {
+                        signal.Events++;
+                        _total++;
+                        if (signal.Effect == Effect.Hit) _hits[signal.Player]++; else _shots[signal.Player]++;
+                    }
+                    if (signal.Method == Method.Level)
+                    {
+                        if (active && !signal.Active) signal.Since = now;
+                        else if (!active && signal.Active) signal.ActiveMs += now - signal.Since;
+                        signal.Active = active;
+                        if (active && signal.Effect == Effect.Hit && now - signal.Since < HitHoldMs) held[signal.Player] = true;
+                    }
                 }
             }
-            for (int p = 0; p < Players; p++) _motor[p] = motor[p];
+            for (int p = 0; p < Players; p++) { _motor[p] = motor[p]; _hitHeld[p] = held[p]; }
+            if (_watch != null)
+            {
+                if (_reader.Bytes(_watch, _watchNow))
+                {
+                    if (_watchValid)
+                        for (int i = 0; i < _watchNow.Length; i++)
+                        {
+                            int changed = _watchNow[i] ^ _watchLast[i];
+                            for (int bit = 0; changed != 0; bit++, changed >>= 1)
+                                if ((changed & 1) != 0) _watchFlips[i * 8 + bit]++;
+                        }
+                    _watchNow.CopyTo(_watchLast, 0);
+                    _watchValid = true;
+                    _watchReads++;
+                }
+                else _watchValid = false;
+            }
         }
     }
 
@@ -363,6 +438,8 @@ disparo2 = cambia 300987370 & 30
             signal.Last = -1;
         }
         Array.Clear(_motor);
+        Array.Clear(_hitHeld);
+        _watchValid = false;
         var memory = _memory;
         Volatile.Write(ref _memory, null);
         memory?.Dispose();
@@ -383,9 +460,33 @@ disparo2 = cambia 300987370 & 30
                     ulong ms = signal.ActiveMs + (signal.Active ? now - signal.Since : 0);
                     parts.Add(signal.Key + " " + signal.Events + " veces (" + (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s, valor más alto " + signal.Highest + ")");
                 }
+                else if (signal.Method == Method.Level && signal.Effect == Effect.Hit)
+                {
+                    ulong ms = signal.ActiveMs + (signal.Active ? now - signal.Since : 0);
+                    parts.Add(signal.Key + " " + signal.Events + (ms != 0 ? " (" + (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s)" : ""));
+                }
                 else parts.Add(signal.Key + " " + signal.Events);
             }
             return string.Join("; ", parts);
+        }
+    }
+
+    /// <summary>Lo visto en el trozo de memoria de "observa": qué bits han cambiado y cuántas veces. null si no se observa nada.</summary>
+    public string? Observed()
+    {
+        lock (_lock)
+        {
+            if (_watch == null || !_everAttached) return null;
+            if (_watchReads == 0) return "no se ha podido leer";
+            var parts = new List<string>();
+            for (int i = 0; i < _watchLast.Length; i++)
+            {
+                string bits = "";
+                for (int bit = 7; bit >= 0; bit--)
+                    if (_watchFlips[i * 8 + bit] != 0) bits += " b" + bit + "x" + _watchFlips[i * 8 + bit];
+                if (bits.Length != 0) parts.Add("+" + i.ToString("X2", CultureInfo.InvariantCulture) + bits + " (queda " + _watchLast[i].ToString("X2", CultureInfo.InvariantCulture) + ")");
+            }
+            return parts.Count == 0 ? "ningún bit ha cambiado en " + _watchLast.Length + " bytes" : string.Join("; ", parts);
         }
     }
 
@@ -521,6 +622,9 @@ disparo2 = cambia 300987370 & 30
             _pointers[at] = value;
             return value != 0;
         }
+
+        public bool Bytes(Address where, Span<byte> buffer) =>
+            where.Resolve(this, out ulong at) && at >= 0x10000 && _memory.Read(at, buffer);
 
         public bool Byte(Address where, out int value)
         {

@@ -270,6 +270,8 @@ public sealed class TpBridge
         _signals = null;
         var summary = signals.Summary();
         if (summary != null) Log.Info("  Señal de vibración del juego en esta sesión: " + summary);
+        var observed = signals.Observed();
+        if (observed != null) Log.Info("  Memoria observada (byte, bit x veces que ha cambiado): " + observed);
         signals.Dispose();
     }
 
@@ -449,13 +451,13 @@ public sealed class TpBridge
             if (attached)
             {
                 int shots = signals!.Shots(w.Seat), hits = signals.Hits(w.Seat);
-                bool motor = signals.Motor(w.Seat);
+                bool motor = signals.Motor(w.Seat), held = signals.HitHeld(w.Seat);
                 // Solo vibra el mando de quien está jugando: con algún botón apretado o tocado hace poco, y con
                 // el foco en el juego. Así un mando sobre la mesa no vibra con la demostración del juego.
-                if (live && _rumble.Mode != RumbleRules.Kind.Off && (motor || shots != seat.SeenShots || hits != seat.SeenHits) &&
+                if (live && _rumble.Mode != RumbleRules.Kind.Off && (motor || held || shots != seat.SeenShots || hits != seat.SeenHits) &&
                     (w.Buttons != WiiButtons.None || now - seat.LastActivity < AwakeMs) && Focus())
                 {
-                    if (hits != seat.SeenHits) w.Rumble(_rumble.HitMs);
+                    if (hits != seat.SeenHits || held) w.Rumble(_rumble.HitMs); // seguido mientras dure la señal
                     else if (shots != seat.SeenShots) w.Rumble(_rumble.OnMs);
                     if (motor)
                     {

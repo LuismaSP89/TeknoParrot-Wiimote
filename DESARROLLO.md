@@ -167,7 +167,8 @@ escribe ni se inyecta nada en el juego**) y lo reduce a tres cosas por jugador:
 
 - `motor`: vibra mientras la señal esté activa, con el patrón de `[Vibracion]` (modo, pulso, pausa);
 - `disparo`: un pulso de `pulso_ms` por aviso;
-- `golpe`: un pulso de `golpe_ms` (150) por aviso.
+- `golpe`: un pulso de `golpe_ms` (150) por aviso; si la señal es de nivel, vibra seguido mientras
+  siga activa (como mucho `GameSignals.HitHoldMs`, un segundo).
 
 Cada juego guarda la señal en un sitio distinto, así que hace falta una **ficha por juego**. Las
 incluidas están en `GameSignals.BuiltIn`, en formato ini, con la sintaxis explicada en su
@@ -176,6 +177,19 @@ comentario: `proceso`, `md5` (versiones del ejecutable para las que vale), `moto
 La dirección es una expresión en hexadecimal con `base` (dónde está cargado el ejecutable) y
 `[x]` (puntero de 64 bits guardado en x); se lee un byte. Una sección `[Memoria.Perfil]` en
 `TPWiimote.ini` manda sobre la incluida: sirve para probar o corregir una ficha sin recompilar.
+Una clave admite varias señales separadas por comas (vale cualquiera).
+
+Para investigar un juego sin herramientas externas está `observa = dirección, bytes`: cuenta qué
+bits cambian en ese trozo de memoria y al cerrar el juego deja en el registro la línea "Memoria
+observada (byte, bit x veces que ha cambiado)". Pidiendo al usuario una partida concreta ("deja que
+te golpeen tres veces sin disparar") se ve qué bit corresponde a qué.
+
+Estado de los golpes (29 de diciembre de 2026, tras las pruebas del autor): Scarlet Dawn, confirmado
+(la vida que baja). En los tres de RPCS3 no se sabe dónde está la vida (ni U-Shoot lo sabe): en
+Sailor Zombie y Dark Escape se usan como golpe la butaca vibratoria y el chorro de aire de la
+cabina, **sin confirmar**; en Deadstorm Pirates solo se conoce el arma y la ficha lleva un `observa`
+para averiguar más. En Luigi's Mansion el aviso de fantasma capturado (+44/+48) no saltó en una
+partida real con capturas; se ha añadido la vida que baja y un `observa` de esa estructura.
 
 Fichas actuales (diciembre de 2026): `LuigisMansion`, `HOTDSD` (solo la versión SDET), y los tres de
 System 357 sobre RPCS3 (`DSPS`, `AKB48`, `DarkEscape4D`; ahí las direcciones son de la memoria de
@@ -285,7 +299,7 @@ sh probar.sh 3 "D:/ruta/a/Teknoparrot"           además contra la TeknoParrotUi
 El segundo argumento es la carpeta de un TeknoParrot instalado. Las pruebas **no abren TeknoParrot
 ni tocan sus ficheros**: cargan su DLL, copian los perfiles de `UserProfiles` a una carpeta de
 trabajo y recorren todos los perfiles con pistola. Tiene que salir "TODO BIEN: N comprobaciones"
-(150 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
+(156 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
 La salida completa queda en `.pruebas/trabajo.out`.
 
 `src/Tests/FakeBluetooth.cs` simula el adaptador y los mandos a nivel de paquetes HCI, así que se
