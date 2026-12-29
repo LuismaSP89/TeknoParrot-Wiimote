@@ -30,9 +30,10 @@ mouse support uses.
 - Reload by shooting off-screen or by shaking the remote (accelerometer).
 - Rumble while the trigger is held (bursts or single pulses, configurable per game).
 - Game-driven rumble where the game's own signal is known: it is read (read-only) from the game's
-  memory, so the remote rumbles when the cabinet gun would. Luigi's Mansion Arcade, The House of
-  the Dead: Scarlet Dawn, Deadstorm Pirates, Sailor Zombie and Dark Escape 4D for now; more games
-  can be added with a few lines in the ini.
+  memory, so the remote rumbles when the cabinet gun would, and also when the cabinet's seat
+  rumble or air blast would fire. Luigi's Mansion Arcade, The House of the Dead: Scarlet Dawn,
+  Deadstorm Pirates, Sailor Zombie and Dark Escape 4D for now; more games can be added with a few
+  lines in the ini.
 - D-pad usable for things like the ship's wheel in Deadstorm Pirates.
 - Fix for fixed-resolution games on 4K screens: Luigi's Mansion Arcade opens in a corner at a
   quarter of the screen and ignores input on a 4K desktop. TPWiimote makes Windows scale it to

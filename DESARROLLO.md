@@ -168,7 +168,8 @@ escribe ni se inyecta nada en el juego**) y lo reduce a tres cosas por jugador:
 - `motor`: vibra mientras la señal esté activa, con el patrón de `[Vibracion]` (modo, pulso, pausa);
 - `disparo`: un pulso de `pulso_ms` por aviso;
 - `golpe`: un pulso de `golpe_ms` (150) por aviso; si la señal es de nivel, vibra seguido mientras
-  siga activa (como mucho `GameSignals.HitHoldMs`, un segundo).
+  siga activa (como mucho `GameSignals.HitHoldMs`, un segundo). Sirve para un golpe recibido y para
+  los demás efectos de la cabina (butaca que vibra, chorro de aire, ventilador).
 
 Cada juego guarda la señal en un sitio distinto, así que hace falta una **ficha por juego**. Las
 incluidas están en `GameSignals.BuiltIn`, en formato ini, con la sintaxis explicada en su
@@ -179,23 +180,24 @@ La dirección es una expresión en hexadecimal con `base` (dónde está cargado 
 `TPWiimote.ini` manda sobre la incluida: sirve para probar o corregir una ficha sin recompilar.
 Una clave admite varias señales separadas por comas (vale cualquiera).
 
-Para investigar un juego sin herramientas externas está `observa = dirección, bytes`: cuenta qué
-bits cambian en ese trozo de memoria y al cerrar el juego deja en el registro la línea "Memoria
-observada (byte, bit x veces que ha cambiado)". Pidiendo al usuario una partida concreta ("deja que
-te golpeen tres veces sin disparar") se ve qué bit corresponde a qué.
-
 Estado tras las pruebas del autor con los juegos reales (29 de diciembre de 2026):
 
-- Scarlet Dawn: disparos y golpes confirmados ("perfecto").
-- Luigi's Mansion: motor del aspirador confirmado. El aviso de fantasma capturado (+44/+48) no
-  saltó en una partida real con capturas; la vida que baja está añadida y sin confirmar.
+- Scarlet Dawn: disparos y golpes confirmados.
+- Luigi's Mansion: motor del aspirador confirmado. La vida que baja (golpe) está puesta pero sin
+  confirmar con el juego real. El aviso de fantasma capturado que conoce U-Shoot (+44/+48 de la
+  misma estructura) no saltó en una partida real con capturas y se quitó.
 - Deadstorm Pirates, Sailor Zombie, Dark Escape 4D (RPCS3): el arma vibra por bala, confirmado.
   **Ninguno vibra al recibir un golpe**: la cabina no lo hacía (en Deadstorm, cuatro golpes sin
   disparar no cambiaron ni un bit de las salidas) y la vida no se sabe dónde está (U-Shoot tampoco
-  la tiene). La butaca vibratoria y el chorro de aire de Sailor Zombie y Dark Escape, que en la
-  ficha van como `golpe`, resultaron ser **los sustos** del juego, no los golpes; se dejan porque es
-  lo que hacía la máquina. Para vibrar con los golpes habría que localizar la vida en la memoria de
-  RPCS3 (una búsqueda de "valores que solo bajan N veces"), cosa que no está hecha.
+  la tiene). Para eso habría que localizarla en la memoria de RPCS3, cosa que no está hecha.
+- Sailor Zombie y Dark Escape: la butaca vibratoria y el chorro de aire saltan con los sustos del
+  juego y hacen vibrar el mando, confirmado y querido por el autor. El ventilador de Dark Escape se
+  añadió después con el mismo criterio y está sin probar.
+
+Para investigar un juego nuevo hubo durante las pruebas una clave `observa = dirección, bytes`,
+que contaba qué bits cambiaban en un trozo de memoria y lo dejaba en el registro, y un historial
+acumulado de sesiones. El autor pidió quitar del programa todo lo que fuese medición o prueba, y
+se quitó; si vuelve a hacer falta, está en el historial de git (commits `257f590` a `6b12d8d`).
 
 Cómo se usa en `TpBridge`:
 
@@ -213,11 +215,8 @@ Cómo se usa en `TpBridge`:
   mando o no. Hubo un filtro que "dormía" los mandos sin tocar 15 s (para que no vibrasen sobre la
   mesa con la demostración del juego): hizo que el autor no notara los golpes cuando esperaba sin
   disparar, y **el autor pidió quitarlo del todo** (29-dic-2026). No volver a ponerlo.
-- Cada golpe que da el juego se apunta en el registro con su hora ("Señal del juego: golpe para el
-  mando N", y por qué no vibra si no vibra): sirve para cotejarlo con lo que cuenta el jugador.
-- Al cerrar, el resumen se añade también a `TPWiimote-historial.log`, que se va acumulando.
 - Al terminar la sesión queda en el registro un resumen ("Señal de vibración del juego en esta
-  sesión: motor1 14 veces (12,3 s, valor más alto 8); golpe1 5..."): es lo que hay que mirar para
+  sesión: motor1 14 veces (12.3 s); golpe1 5..."): es lo que hay que mirar para
   saber si una ficha funciona.
 
 ## 6. Escalado de pantalla (src/Core/Scaling.cs)
@@ -297,7 +296,7 @@ sh probar.sh 3 "D:/ruta/a/Teknoparrot"           además contra la TeknoParrotUi
 El segundo argumento es la carpeta de un TeknoParrot instalado. Las pruebas **no abren TeknoParrot
 ni tocan sus ficheros**: cargan su DLL, copian los perfiles de `UserProfiles` a una carpeta de
 trabajo y recorren todos los perfiles con pistola. Tiene que salir "TODO BIEN: N comprobaciones"
-(156 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
+(154 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
 La salida completa queda en `.pruebas/trabajo.out`.
 
 `src/Tests/FakeBluetooth.cs` simula el adaptador y los mandos a nivel de paquetes HCI, así que se
@@ -334,6 +333,12 @@ Cosas ya aprendidas, para no repetirlas:
   Luigi's Mansion, donde vibran A (aspiradora) y B (destello).
 - Agitar el mando recarga en todo juego que tenga botón de recarga.
 - En la memoria de los juegos solo se lee. Nada de inyectar código ni de escribir en ellos.
+- Todo lo que la máquina mande a sus actuadores (vibración del arma, butaca, aire) tiene que llegar
+  al mando como vibración, en todos los juegos donde se sepa leerlo.
+- Mientras se juega no se lee ni se apunta nada que no haga falta para jugar: nada de mediciones,
+  historiales ni lecturas de prueba en el programa instalado. Las pruebas automáticas viven aparte
+  (`src/Tests`) y no forman parte de lo que se instala.
+- La vibración que pide el juego llega siempre al mando; sin filtros de "mando sin usar".
 - Nada de pasos manuales para el usuario (claves de registro, .bat): lo que haga falta lo hace el
   añadido solo, y todo tiene que seguir siendo portable dentro de la carpeta `Wiimote`.
 - Las pruebas con juegos reales las hace el autor; quien desarrolle prepara la versión y dice qué

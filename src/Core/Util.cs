@@ -9,7 +9,6 @@ public static class Log
 {
     private static readonly object Sync = new();
     private static StreamWriter? _file;
-    private static string? _history;
     public static Action<string>? Sink;
     public static bool Verbose;
 
@@ -21,7 +20,6 @@ public static class Log
             {
                 _file?.Dispose();
                 _file = null;
-                _history = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", Path.GetFileNameWithoutExtension(path) + "-historial.log");
                 if (File.Exists(path))
                 {
                     var old = Path.ChangeExtension(path, ".anterior.log");
@@ -40,25 +38,6 @@ public static class Log
         {
             try { _file?.WriteLine(line); } catch { }
             try { Sink?.Invoke(text); } catch { }
-        }
-    }
-
-    /// <summary>
-    /// Apunta una línea en el historial (el registro normal solo guarda las dos últimas sesiones; esto se
-    /// va acumulando). Es para lo poco que interesa comparar entre partidas, como la señal de vibración.
-    /// </summary>
-    public static void Keep(string text)
-    {
-        lock (Sync)
-        {
-            if (_history == null) return;
-            try
-            {
-                // que no crezca sin límite: pasado 1 MB se empieza de nuevo
-                if (File.Exists(_history) && new FileInfo(_history).Length > 1 << 20) File.Delete(_history);
-                File.AppendAllText(_history, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + text + Environment.NewLine, new UTF8Encoding(false));
-            }
-            catch { }
         }
     }
 

@@ -41,7 +41,6 @@ public sealed class TpBridge
 
     // Vibración pedida por el propio juego (GameSignals): se lee de su memoria mientras dure la sesión
     public int QuietPresses = 60;              // pulsaciones sin ninguna señal del juego antes de volver a vibrar por botón
-    private int _hitsSaid;
     private GameSignals? _signals;
     private int _attaching, _signalPresses;
     private ulong _nextAttach;
@@ -269,9 +268,6 @@ public sealed class TpBridge
         _signals = null;
         var summary = signals.Summary();
         if (summary != null) Log.Info("  Señal de vibración del juego en esta sesión: " + summary);
-        var observed = signals.Observed();
-        if (observed != null) Log.Info("  Memoria observada (byte, bit x veces que ha cambiado): " + observed);
-        if (summary != null) Log.Keep(_profileName + ": señal " + summary + (observed != null ? " | observado " + observed : ""));
         signals.Dispose();
     }
 
@@ -338,7 +334,6 @@ public sealed class TpBridge
             seat.Held.Clear(); Array.Clear(seat.Down); seat.ShotOffscreen = false; seat.LastB = false; seat.LastX = seat.LastY = -1;
             seat.LastOther = seat.RumbleOther = WiiButtons.None;
             seat.LastButtons = WiiButtons.None; seat.SeenShots = seat.SeenHits = 0; seat.MotorWas = false;
-            _hitsSaid = 0;
             string gunMapping = "P" + (s + 1) + "LightGun";
             seat.GunRow = rows.FirstOrDefault(r => mappingOf[r] == gunMapping);
             seat.GunName = seat.GunRow == null ? "" : seat.GunRow.GetType().GetProperty("ButtonName")?.GetValue(seat.GunRow) as string ?? gunMapping;
@@ -454,14 +449,6 @@ public sealed class TpBridge
                 bool motor = signals.Motor(w.Seat), held = signals.HitHeld(w.Seat);
                 // Vibra siempre que el juego lo pida y tenga el foco, se esté usando ese mando o no: el autor
                 // prefirió quitar el filtro que "dormía" los mandos quietos (ver DESARROLLO.md, 5.1).
-                // los golpes son pocos: se apuntan en el registro con su hora, para poder cotejarlos con la partida
-                if (hits != seat.SeenHits && _hitsSaid < 40)
-                {
-                    _hitsSaid++;
-                    Log.Info("  Señal del juego: golpe para el mando " + (w.Seat + 1) +
-                             (!live ? " (no vibra: se está vibrando por botón)" : _rumble.Mode == RumbleRules.Kind.Off ? " (no vibra: vibración desactivada)" :
-                              !Focus() ? " (no vibra: el juego no está en primer plano)" : ""));
-                }
                 if (live && _rumble.Mode != RumbleRules.Kind.Off && (motor || held || shots != seat.SeenShots || hits != seat.SeenHits) &&
                     Focus())
                 {

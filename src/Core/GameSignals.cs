@@ -97,11 +97,10 @@ public sealed class GameSignals : IDisposable
     ///              con otro ejecutable la ficha no se usa (sus direcciones serían otras)
     ///   motorN   = [método] dirección [&amp; máscara]   vibra mientras la señal esté activa
     ///   disparoN = [método] dirección [&amp; máscara]   un pulso corto (pulso_ms) por cada aviso
-    ///   golpeN   = [método] dirección [&amp; máscara]   un pulso largo (golpe_ms) por cada aviso
+    ///   golpeN   = [método] dirección [&amp; máscara]   un pulso largo (golpe_ms) por cada aviso: un golpe recibido
+    ///              o cualquier otro efecto de la cabina (butaca que vibra, chorro de aire, ventilador)
     ///   jugandoN = dirección                          las señales del jugador N solo cuentan si ese byte no es 0
     ///   jugando  = dirección                          lo mismo para todos los jugadores a la vez
-    ///   observa  = dirección, cuántos bytes           (para investigar) cuenta qué bits cambian en ese trozo de
-    ///              memoria y lo deja en el registro al terminar la sesión; no hace vibrar nada
     /// Un motorN, disparoN o golpeN admite varias señales separadas por comas: vale cualquiera de ellas.
     /// Un golpe de método "nivel" vibra seguido mientras la señal siga activa (como mucho un segundo).
     /// N es el jugador (1 a 4). En la dirección se lee UN byte. Números en hexadecimal; "base" es donde
@@ -115,16 +114,16 @@ public sealed class GameSignals : IDisposable
     /// mucho más que esto; aquí solo se usan como dato, para las mismas versiones de los juegos.
     /// </summary>
     public const string BuiltIn = @"
-; Luigi's Mansion Arcade (VACUUM.exe, volcado original): motor del aspirador y golpe al capturar un fantasma
+; Luigi's Mansion Arcade (VACUUM.exe, volcado original): el motor del aspirador, y un golpe cuando baja la
+; vida. (El aviso de fantasma capturado que conoce U-Shoot, en +44 y +48 de la misma estructura, no
+; salta en el juego real.)
 [Memoria.LuigisMansion]
 proceso = VACUUM
 md5 = 5120bbe464b35f4cc894238bd9f9e11b, 8ddfab1cd2140670d9437738c9c331c8, 63c70cf8b080c1972e9e753f258e9507
 motor1 = [[[base+4F6C98]]+18]+2C
 motor2 = [[[base+4F6C98]]+18]+30
-; golpe: el aviso de fantasma capturado (sin confirmar: en las pruebas no ha saltado) y la vida que baja
-golpe1 = [[[base+4F6C98]]+18]+44, baja [[base+4FB0C0]+48]+550
-golpe2 = [[[base+4F6C98]]+18]+48, baja [[base+4FB0C0]+48]+568
-observa = [[[base+4F6C98]]+18], 58
+golpe1 = baja [[base+4FB0C0]+48]+550
+golpe2 = baja [[base+4FB0C0]+48]+568
 
 ; The House of the Dead: Scarlet Dawn (versión SDET). El juego no expone la vibración del arma: un
 ; disparo es cada vez que sube su contador de disparos y un golpe cada vez que baja la vida. (La munición
@@ -141,17 +140,16 @@ golpe1 = baja [base+3087750]+364
 golpe2 = baja [base+3087750]+43C
 
 ; Juegos de System 357 (RPCS3): la memoria de la consola emulada empieza en 300000000. El juego alterna
-; dos bits por jugador cada vez que el arma tiene que vibrar (cada bala). La vida de los jugadores no
-; se sabe dónde está; lo que sí anota el juego son los otros efectos de la cabina: en Sailor Zombie y
-; Dark Escape, la butaca que vibra (dos bits, común a los dos jugadores) y el chorro de aire a la cara
-; de cada jugador. Van como golpe (vibración seguida), pero en las pruebas resultaron ser los sustos
-; del juego, no los golpes recibidos: ninguno de los tres vibra al recibir daño.
-; Deadstorm Pirates (de este no se conoce más que el arma: la línea observa es para averiguar el resto)
+; dos bits por jugador cada vez que el arma tiene que vibrar (cada bala). Al recibir un golpe la cabina
+; no hacía nada y la vida no se sabe dónde está. Lo que sí anota el juego son los demás efectos de la
+; cabina, que aquí también se convierten en vibración (como golpe: vibra seguido mientras duran): la
+; butaca que vibra (dos bits, común a los dos jugadores), el chorro de aire a la cara de cada jugador
+; y, en Dark Escape, su ventilador. Saltan sobre todo con los sustos.
+; Deadstorm Pirates (solo se le conoce el arma: sus bits de butaca están fijos)
 [Memoria.DSPS]
 proceso = rpcs3
 disparo1 = cambia 301348658 & C0
 disparo2 = cambia 301348658 & 30
-observa = 301348658, 18
 
 ; Sailor Zombie
 [Memoria.AKB48]
@@ -160,23 +158,20 @@ disparo1 = cambia 300D92248 & C0
 disparo2 = cambia 300D92248 & 30
 golpe1 = 300D92249 & 06, 300D92248 & 08
 golpe2 = 300D92249 & 06, 300D92248 & 04
-observa = 300D92248, 18
 
 ; Dark Escape 4D
 [Memoria.DarkEscape4D]
 proceso = rpcs3
 disparo1 = cambia 300987370 & C0
 disparo2 = cambia 300987370 & 30
-golpe1 = 300987371 & 06, 300987370 & 08
-golpe2 = 300987371 & 06, 300987370 & 04
-observa = 300987370, 18
+golpe1 = 300987371 & 06, 300987370 & 08, 300987370 & 02
+golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
 ";
 
     public const int Players = 4;
     private const ulong SampleEveryMs = 3;
     /// <summary>Lo más que vibra seguido un golpe cuya señal se queda activa.</summary>
     public const ulong HitHoldMs = 1000;
-    private const int WatchMax = 0x80;
 
     private enum Effect { Motor, Shot, Hit }
     private enum Method { Level, Changes, Drops, Rises }
@@ -191,7 +186,7 @@ observa = 300987370, 18
         public int Mask = 0xFF;
         public int Last = -1;      // -1 = todavía no se ha podido leer
         public bool Active;
-        public int Events, Highest;
+        public int Events;
         public ulong Since, ActiveMs;
     }
 
@@ -209,11 +204,6 @@ observa = 300987370, 18
     private readonly bool[] _motor = new bool[Players];
     private readonly int[] _shots = new int[Players], _hits = new int[Players];
     private readonly bool[] _hitHeld = new bool[Players];
-    private Address? _watch;
-    private byte[] _watchNow = Array.Empty<byte>(), _watchLast = Array.Empty<byte>();
-    private int[] _watchFlips = Array.Empty<int>();
-    private bool _watchValid;
-    private long _watchReads;
     private long _total;
 
     public string ProcessName { get; private set; } = "";
@@ -257,22 +247,6 @@ observa = 300987370, 18
                 catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
                 continue;
             }
-            if (key == "observa")
-            {
-                try
-                {
-                    int comma = value.LastIndexOf(',');
-                    if (comma < 0) throw new FormatException("falta \", cuántos bytes\"");
-                    int count = (int)Math.Min(Address.Hex(value[(comma + 1)..]), (ulong)WatchMax);
-                    if (count < 1) throw new FormatException("hay que observar al menos un byte");
-                    result._watch = Address.Parse(value[..comma]);
-                    result._watchNow = new byte[count];
-                    result._watchLast = new byte[count];
-                    result._watchFlips = new int[count * 8];
-                }
-                catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
-                continue;
-            }
             int digits = key.Length;
             while (digits > 0 && char.IsDigit(key[digits - 1])) digits--;
             string word = key[..digits];
@@ -292,25 +266,25 @@ observa = 300987370, 18
                 int copy = 0;
                 foreach (var one in value.Split(','))
                 {
-                var signal = new Signal { Key = copy++ == 0 ? key : key + "(" + copy + ")", Effect = effect, Player = player - 1 };
-                string text = one.Trim();
-                int space = text.IndexOfAny(new[] { ' ', '\t' });
-                string first = (space < 0 ? text : text[..space]).ToLowerInvariant();
-                if (first is "nivel" or "cambia" or "baja" or "sube")
-                {
-                    signal.Method = first == "cambia" ? Method.Changes : first == "baja" ? Method.Drops : first == "sube" ? Method.Rises : Method.Level;
-                    text = space < 0 ? "" : text[space..];
-                }
-                int amp = text.IndexOf('&');
-                if (amp >= 0)
-                {
-                    signal.Mask = (int)(Address.Hex(text[(amp + 1)..]) & 0xFF);
-                    text = text[..amp];
-                }
-                signal.Where = Address.Parse(text);
-                // un motor solo tiene sentido con una señal de nivel; con las otras, cada aviso es un pulso
-                if (signal.Effect == Effect.Motor && signal.Method != Method.Level) signal.Effect = Effect.Shot;
-                result._signals.Add(signal);
+                    var signal = new Signal { Key = copy++ == 0 ? key : key + "(" + copy + ")", Effect = effect, Player = player - 1 };
+                    string text = one.Trim();
+                    int space = text.IndexOfAny(new[] { ' ', '\t' });
+                    string first = (space < 0 ? text : text[..space]).ToLowerInvariant();
+                    if (first is "nivel" or "cambia" or "baja" or "sube")
+                    {
+                        signal.Method = first == "cambia" ? Method.Changes : first == "baja" ? Method.Drops : first == "sube" ? Method.Rises : Method.Level;
+                        text = space < 0 ? "" : text[space..];
+                    }
+                    int amp = text.IndexOf('&');
+                    if (amp >= 0)
+                    {
+                        signal.Mask = (int)(Address.Hex(text[(amp + 1)..]) & 0xFF);
+                        text = text[..amp];
+                    }
+                    signal.Where = Address.Parse(text);
+                    // un motor solo tiene sentido con una señal de nivel; con las otras, cada aviso es un pulso
+                    if (signal.Effect == Effect.Motor && signal.Method != Method.Level) signal.Effect = Effect.Shot;
+                    result._signals.Add(signal);
                 }
             }
             catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
@@ -385,7 +359,6 @@ observa = 300987370, 18
                     case Method.Rises: fired = value >= 0 && signal.Last >= 0 && value > signal.Last; break;
                 }
                 signal.Last = value;
-                if (value > signal.Highest) signal.Highest = value;
                 if (signal.Effect == Effect.Motor)
                 {
                     if (active && !signal.Active) { signal.Since = now; signal.Events++; _total++; }
@@ -411,23 +384,6 @@ observa = 300987370, 18
                 }
             }
             for (int p = 0; p < Players; p++) { _motor[p] = motor[p]; _hitHeld[p] = held[p]; }
-            if (_watch != null)
-            {
-                if (_reader.Bytes(_watch, _watchNow))
-                {
-                    if (_watchValid)
-                        for (int i = 0; i < _watchNow.Length; i++)
-                        {
-                            int changed = _watchNow[i] ^ _watchLast[i];
-                            for (int bit = 0; changed != 0; bit++, changed >>= 1)
-                                if ((changed & 1) != 0) _watchFlips[i * 8 + bit]++;
-                        }
-                    _watchNow.CopyTo(_watchLast, 0);
-                    _watchValid = true;
-                    _watchReads++;
-                }
-                else _watchValid = false;
-            }
         }
     }
 
@@ -441,7 +397,6 @@ observa = 300987370, 18
         }
         Array.Clear(_motor);
         Array.Clear(_hitHeld);
-        _watchValid = false;
         var memory = _memory;
         Volatile.Write(ref _memory, null);
         memory?.Dispose();
@@ -460,7 +415,7 @@ observa = 300987370, 18
                 if (signal.Effect == Effect.Motor)
                 {
                     ulong ms = signal.ActiveMs + (signal.Active ? now - signal.Since : 0);
-                    parts.Add(signal.Key + " " + signal.Events + " veces (" + (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s, valor más alto " + signal.Highest + ")");
+                    parts.Add(signal.Key + " " + signal.Events + " veces (" + (ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s)");
                 }
                 else if (signal.Method == Method.Level && signal.Effect == Effect.Hit)
                 {
@@ -470,25 +425,6 @@ observa = 300987370, 18
                 else parts.Add(signal.Key + " " + signal.Events);
             }
             return string.Join("; ", parts);
-        }
-    }
-
-    /// <summary>Lo visto en el trozo de memoria de "observa": qué bits han cambiado y cuántas veces. null si no se observa nada.</summary>
-    public string? Observed()
-    {
-        lock (_lock)
-        {
-            if (_watch == null || !_everAttached) return null;
-            if (_watchReads == 0) return "no se ha podido leer";
-            var parts = new List<string>();
-            for (int i = 0; i < _watchLast.Length; i++)
-            {
-                string bits = "";
-                for (int bit = 7; bit >= 0; bit--)
-                    if (_watchFlips[i * 8 + bit] != 0) bits += " b" + bit + "x" + _watchFlips[i * 8 + bit];
-                if (bits.Length != 0) parts.Add("+" + i.ToString("X2", CultureInfo.InvariantCulture) + bits + " (queda " + _watchLast[i].ToString("X2", CultureInfo.InvariantCulture) + ")");
-            }
-            return parts.Count == 0 ? "ningún bit ha cambiado en " + _watchLast.Length + " bytes" : string.Join("; ", parts);
         }
     }
 
@@ -624,9 +560,6 @@ observa = 300987370, 18
             _pointers[at] = value;
             return value != 0;
         }
-
-        public bool Bytes(Address where, Span<byte> buffer) =>
-            where.Resolve(this, out ulong at) && at >= 0x10000 && _memory.Read(at, buffer);
 
         public bool Byte(Address where, out int value)
         {

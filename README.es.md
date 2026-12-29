@@ -29,9 +29,10 @@ ratón.
 - Recarga disparando fuera de la pantalla o agitando el mando (acelerómetro).
 - Vibración mientras se mantiene el gatillo (ráfagas o pulsos, configurable por juego).
 - Vibración marcada por el propio juego donde se conoce su señal: se lee (solo lectura) de la memoria
-  del juego, y el mando vibra cuando vibraría el arma de la máquina. De momento Luigi's Mansion
-  Arcade, The House of the Dead: Scarlet Dawn, Deadstorm Pirates, Sailor Zombie y Dark Escape 4D;
-  se pueden añadir más juegos con unas líneas en el ini.
+  del juego, y el mando vibra cuando vibraría el arma de la máquina, y también cuando vibraría su
+  butaca o saldría su chorro de aire. De momento Luigi's Mansion Arcade, The House of the Dead:
+  Scarlet Dawn, Deadstorm Pirates, Sailor Zombie y Dark Escape 4D; se pueden añadir más juegos con
+  unas líneas en el ini.
 - La cruceta sirve, por ejemplo, de timón en Deadstorm Pirates.
 - Arreglo para juegos de resolución fija en pantallas 4K: Luigi's Mansion Arcade sale en una
   esquina a un cuarto de pantalla y no atiende a los controles. TPWiimote hace que Windows lo escale

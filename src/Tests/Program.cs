@@ -100,11 +100,12 @@ internal static class Program
 
         public void Dispose() => Disposed = true;
 
-        /// <summary>La disposición de Luigi's Mansion: devuelve dónde quedan motor1, motor2, golpe1 y golpe2.</summary>
+        /// <summary>La disposición de Luigi's Mansion: devuelve dónde quedan motor1, motor2 y la vida de cada jugador (golpe1 y golpe2).</summary>
         public (ulong Motor1, ulong Motor2, ulong Hit1, ulong Hit2) Luigi()
         {
             Pointer(Base + 0x4F6C98, 0x20000000); Pointer(0x20000000, 0x20001000); Pointer(0x20001000 + 0x18, 0x20002000);
-            var at = (0x20002000ul + 0x2C, 0x20002000ul + 0x30, 0x20002000ul + 0x44, 0x20002000ul + 0x48);
+            Pointer(Base + 0x4FB0C0, 0x21000000); Pointer(0x21000000 + 0x48, 0x21001000);
+            var at = (0x20002000ul + 0x2C, 0x20002000ul + 0x30, 0x21001000ul + 0x550, 0x21001000ul + 0x568);
             this[at.Item1] = 0; this[at.Item2] = 0; this[at.Item3] = 0; this[at.Item4] = 0;
             return at;
         }
@@ -145,16 +146,16 @@ internal static class Program
         bool on = luigi.Motor(0) && !luigi.Motor(1);
         memory[at.Motor1] = 0; memory[at.Motor2] = 7; luigi.Sample(t += 10);
         Check(on && !luigi.Motor(0) && luigi.Motor(1), "motor: activo mientras el byte no sea 0, cada jugador el suyo");
-        memory[at.Hit1] = 3; luigi.Sample(t += 10);
+        memory[at.Hit1] = 3; luigi.Sample(t += 10);                          // empieza la partida: no es un golpe
         memory[at.Hit1] = 2; luigi.Sample(t += 10);
         memory[at.Hit1] = 0; luigi.Sample(t += 10);
         memory[at.Hit1] = 3; luigi.Sample(t += 10);
-        Check(luigi.Hits(0) == 2 && luigi.Hits(1) == 0 && luigi.Shots(0) == 0, "golpe: un aviso cada vez que la señal se activa, no mientras dura (" + luigi.Hits(0) + ")");
+        Check(luigi.Hits(0) == 2 && luigi.Hits(1) == 0 && luigi.Shots(0) == 0 && !luigi.HitHeld(0), "golpe: un aviso cada vez que baja la vida, y no al recuperarla (" + luigi.Hits(0) + ")");
         int reads = memory.Reads;
         luigi.Sample(t += 1);
         Check(memory.Reads == reads, "no lee más a menudo de lo necesario (cada 3 ms como mucho)");
         luigi.Sample(t += 10);
-        Check(memory.Reads - reads <= 10, "los punteros compartidos se leen una sola vez por pasada (" + (memory.Reads - reads) + " lecturas para 6 señales y el trozo observado)");
+        Check(memory.Reads - reads <= 10, "los punteros compartidos se leen una sola vez por pasada (" + (memory.Reads - reads) + " lecturas para 4 señales)");
         memory.Alive = false; luigi.Sample(t += 1500);
         Check(!luigi.Attached && memory.Disposed && !luigi.Motor(1), "si el juego se cierra, se suelta su memoria y el motor queda apagado");
         Check(luigi.Summary() is { } summary && summary.Contains("motor2 1 veces") && summary.Contains("golpe1 2"), "resumen para el registro: " + luigi.Summary());
@@ -230,26 +231,19 @@ internal static class Program
         memory[0x300D92248] = 0x00; zombie.Sample(t += 10);
         Check(seatBoth && still && capped && airOne && !zombie.HitHeld(0),
             "golpe: la butaca avisa a los dos jugadores y el aire solo al suyo; vibra seguido mientras dura la señal, un segundo como mucho");
-        string seen2 = zombie.Observed() ?? "";
-        Check(seen2.Contains("+00 b3x2") && seen2.Contains("+01 b7x1 b2x2") && !seen2.Contains("+02"),
-            "observa: deja en el registro qué bits han cambiado y cuántas veces (" + seen2 + ")");
         Check((zombie.Summary() ?? "").Contains("golpe1(2) 1"), "resumen con varias señales por clave: " + zombie.Summary());
         zombie.Dispose();
 
-        // Luigi's Mansion: también es un golpe perder vida
-        var hurt = GameSignals.FromIni(empty, "LuigisMansion")!;
+        var escape = GameSignals.FromIni(empty, "DarkEscape4D")!;
         memory = new FakeMemory();
-        memory.Luigi();
-        hurt.Attach(memory);
-        hurt.Sample(t += 10);
-        memory.Pointer(memory.Base + 0x4FB0C0, 0x21000000); memory.Pointer(0x21000000 + 0x48, 0x21001000);
-        memory[0x21001000 + 0x550] = 5; hurt.Sample(t += 10);                // empieza la partida: no es un golpe
-        memory[0x21001000 + 0x550] = 4; hurt.Sample(t += 10);
-        Check(hurt.Hits(0) == 1 && hurt.Hits(1) == 0 && !hurt.HitHeld(0), "Luigi's Mansion: perder vida es un golpe, y empezar la partida no (" + hurt.Hits(0) + ")");
-        Check(hurt.Observed() == "no se ha podido leer", "observa: si el trozo de memoria no se puede leer, se dice");
-        hurt.Dispose();
-        var sloppy = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\nobserva = 100000\ngolpe1 = 100000, zz"), "X")!;
-        Check(sloppy.Errors.Count == 2 && sloppy.Count == 1, "observa sin tamaño y una señal mal escrita de una lista se avisan (" + sloppy.Errors.Count + " errores, " + sloppy.Count + " señal)");
+        memory[0x300987370] = 0; memory[0x300987371] = 0;
+        escape.Attach(memory);
+        escape.Sample(t += 10);
+        memory[0x300987370] = 0x02; escape.Sample(t += 10);                 // el ventilador del jugador 1
+        Check(escape.Hits(0) == 1 && escape.Hits(1) == 0 && escape.HitHeld(0), "Dark Escape: el ventilador de cada jugador también es vibración para su mando");
+        escape.Dispose();
+        var sloppy = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\ngolpe1 = 100000, zz"), "X")!;
+        Check(sloppy.Errors.Count == 1 && sloppy.Count == 1, "una señal mal escrita de una lista se avisa y la otra vale (" + sloppy.Errors.Count + " error, " + sloppy.Count + " señal)");
 
         // Fichas escritas por el usuario
         var ini = Ini.Parse("[Memoria.DSPS]\nproceso = otro.exe\nmotor3 = 0x1000 + 20 - 8 & 0F\n[Memoria.Raro]\nproceso = x\nmotor1 = [base+10\ndisparo9 = 100\ncosa1 = 100\ngolpe2 = baja zz\nmotor2 = cambia 500000 & 3\n" +
@@ -934,7 +928,7 @@ internal static class Program
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 bool hitOff = WaitFor(() => !first.Rumble, 600);
                 Check(hitOn && hitOff && first.RumbleStarts - n0 == 1 && watch.ElapsedMilliseconds >= 60 && second.RumbleStarts == other0,
-                    name + ": un fantasma capturado da un solo pulso largo (" + watch.ElapsedMilliseconds + " ms más tras detectarlo)");
+                    name + ": perder vida da un solo pulso largo (" + watch.ElapsedMilliseconds + " ms más tras detectarlo)");
 
                 first.Buttons = 0; second.Buttons = (ushort)WiiButtons.A; Thread.Sleep(150);
                 n0 = first.RumbleStarts; other0 = second.RumbleStarts;
@@ -946,8 +940,7 @@ internal static class Program
                 Thread.Sleep(1200); // nadie toca el mando 1 desde hace un rato: da igual, vibra siempre que el juego lo pida
                 n0 = first.RumbleStarts;
                 memory[at.Motor1] = 1; memory[at.Hit1] = 3; Thread.Sleep(400);
-                Check(first.RumbleStarts > n0 && Logged("Señal del juego: golpe para el mando 1"),
-                    name + ": un mando que lleva un rato sin tocarse vibra igual cuando el juego lo pide, y el golpe queda apuntado en el registro");
+                Check(first.RumbleStarts > n0, name + ": un mando que lleva un rato sin tocarse vibra igual cuando el juego lo pide");
                 harness.SetFocus(false);
                 Thread.Sleep(350);
                 n0 = first.RumbleStarts;
@@ -1036,8 +1029,7 @@ internal static class Program
             harness.EndSession(clearHandler: name.Length % 2 == 0);
             Check(WaitFor(() => !bridge.SessionActive, 1500), name + ": fin de sesión detectado");
             if (name == "DSPS")
-                Check(Logged("Señal de vibración del juego en esta sesión: ") && game is { Disposed: true } &&
-              Directory.GetFiles(work, "*-historial.log", SearchOption.AllDirectories).Any(f => File.ReadAllText(f).Contains("DSPS: señal disparo1")), name + ": al terminar deja el resumen de la señal en el registro y suelta la memoria del juego");
+                Check(Logged("Señal de vibración del juego en esta sesión: ") && game is { Disposed: true }, name + ": al terminar deja el resumen de la señal en el registro y suelta la memoria del juego");
             if (name == "HOTD4ELF2")
             {
                 Thread.Sleep(450); // lo que tarda en caducar la última renovación de la ráfaga

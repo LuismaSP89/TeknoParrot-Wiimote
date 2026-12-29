@@ -60,7 +60,7 @@ Hay dos formas de vibrar, y TPWiimote elige sola:
       House of the Dead Scarlet Dawn   cada disparo y cada golpe que recibes
       Deadstorm Pirates                la vibración del arma de la máquina (cada bala)
       Sailor Zombie, Dark Escape 4D    la vibración del arma (cada bala), y en los sustos: cuando
-                                       en la máquina vibraría la butaca o saldría el chorro de aire
+                                       en la máquina vibraría la butaca o saldría el aire
    En los tres juegos de RPCS3 (Deadstorm Pirates, Sailor Zombie y Dark Escape 4D) el mando no vibra
    al recibir un golpe: la máquina original tampoco lo hacía y no se sabe dónde guardan la vida.
    Vale para la versión del juego para la que se hizo cada ficha; con otra, o si la señal no
