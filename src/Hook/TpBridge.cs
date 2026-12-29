@@ -41,9 +41,6 @@ public sealed class TpBridge
 
     // Vibración pedida por el propio juego (GameSignals): se lee de su memoria mientras dure la sesión
     public int QuietPresses = 60;              // pulsaciones sin ninguna señal del juego antes de volver a vibrar por botón
-    public ulong AwakeMs = 15000;              // un mando que nadie toca no vibra (modo demostración del juego)
-    public float AwakeMoveG = 0.15f;           // cuánto tiene que cambiar la inclinación del mando para contar como "en la mano"
-    public float AwakeMovePointer = 0.03f;     // o cuánto tiene que moverse la mira (fracción de la pantalla)
     private int _hitsSaid;
     private GameSignals? _signals;
     private int _attaching, _signalPresses;
@@ -62,10 +59,6 @@ public sealed class TpBridge
         public bool ShotOffscreen, LastB, RumbleShot, Rumbling;
         public WiiButtons LastOther, RumbleOther; // los demás botones que vibran ([Vibracion] botones)
         public WiiButtons LastButtons;
-        public ulong LastActivity;                // última vez que cambió algún botón o se movió el mando
-        public bool RefSet;                       // postura de referencia para saber si el mando se mueve
-        public float RefGx, RefGy, RefGz, RefX, RefY;
-        public ulong StillUntil;                  // mientras vibra (y un poco después) el movimiento no cuenta
         public int SeenShots, SeenHits;           // avisos del juego ya atendidos
         public bool MotorWas;
         public float LastX = -1, LastY = -1;
@@ -344,8 +337,8 @@ public sealed class TpBridge
             var seat = _seats[s];
             seat.Held.Clear(); Array.Clear(seat.Down); seat.ShotOffscreen = false; seat.LastB = false; seat.LastX = seat.LastY = -1;
             seat.LastOther = seat.RumbleOther = WiiButtons.None;
-            seat.LastButtons = WiiButtons.None; seat.LastActivity = 0; seat.SeenShots = seat.SeenHits = 0; seat.MotorWas = false;
-            seat.RefSet = false; _hitsSaid = 0;
+            seat.LastButtons = WiiButtons.None; seat.SeenShots = seat.SeenHits = 0; seat.MotorWas = false;
+            _hitsSaid = 0;
             string gunMapping = "P" + (s + 1) + "LightGun";
             seat.GunRow = rows.FirstOrDefault(r => mappingOf[r] == gunMapping);
             seat.GunName = seat.GunRow == null ? "" : seat.GunRow.GetType().GetProperty("ButtonName")?.GetValue(seat.GunRow) as string ?? gunMapping;
@@ -403,7 +396,7 @@ public sealed class TpBridge
         seat.Held.Clear(); Array.Clear(seat.Down); seat.ShotOffscreen = false; seat.LastB = false;
         seat.RumbleShot = seat.Rumbling = false; // la ráfaga se apaga sola al dejar de pedirla
         seat.LastOther = seat.RumbleOther = WiiButtons.None;
-        seat.LastButtons = WiiButtons.None; seat.MotorWas = false; seat.RefSet = false;
+        seat.LastButtons = WiiButtons.None; seat.MotorWas = false;
     }
 
     private static string DeviceName(int seat) => "Wiimote " + (seat + 1).ToString(CultureInfo.InvariantCulture);
@@ -426,24 +419,7 @@ public sealed class TpBridge
             bool attached = signals != null && signals.Attached;
             if (attached) signals!.Sample(now);
             var newly = w.Buttons & ~seat.LastButtons;
-            if (w.Buttons != seat.LastButtons) seat.LastActivity = now;
             seat.LastButtons = w.Buttons;
-            // También está "en la mano" un mando que se mueve, aunque no se apriete nada (quien espera a que
-            // le golpeen no dispara). Un mando sobre la mesa no cambia de postura. Mientras vibra no se
-            // mira: la propia vibración lo mueve, y no debe mantenerse despierto a sí mismo.
-            {
-                if (w.RumbleOn) seat.StillUntil = now + 200;
-                bool aiming = w.PointerValid && !w.Offscreen;
-                float tilt = Math.Abs(w.Gx - seat.RefGx) + Math.Abs(w.Gy - seat.RefGy) + Math.Abs(w.Gz - seat.RefGz);
-                float aim = aiming ? Math.Abs(w.PointerX - seat.RefX) + Math.Abs(w.PointerY - seat.RefY) : 0;
-                if (!seat.RefSet || now < seat.StillUntil || tilt > AwakeMoveG || aim > AwakeMovePointer)
-                {
-                    if (seat.RefSet && now >= seat.StillUntil) seat.LastActivity = now;
-                    seat.RefSet = true;
-                    seat.RefGx = w.Gx; seat.RefGy = w.Gy; seat.RefGz = w.Gz;
-                    if (aiming) { seat.RefX = w.PointerX; seat.RefY = w.PointerY; }
-                }
-            }
             if (attached && signals!.Total == 0 && (newly & _rumble.Buttons) != 0 && Focus() && ++_signalPresses == QuietPresses)
                 Log.Info("  AVISO: tras " + QuietPresses + " pulsaciones el juego no ha dado ninguna señal de vibración; se vibra por botón (si empieza a darla, se vuelve a ella)");
             bool live = attached && (signals!.Total != 0 || _signalPresses < QuietPresses);
@@ -476,19 +452,18 @@ public sealed class TpBridge
             {
                 int shots = signals!.Shots(w.Seat), hits = signals.Hits(w.Seat);
                 bool motor = signals.Motor(w.Seat), held = signals.HitHeld(w.Seat);
-                // Solo vibra el mando de quien está jugando: con algún botón apretado o tocado hace poco, y con
-                // el foco en el juego. Así un mando sobre la mesa no vibra con la demostración del juego.
-                bool awake = w.Buttons != WiiButtons.None || now - seat.LastActivity < AwakeMs;
+                // Vibra siempre que el juego lo pida y tenga el foco, se esté usando ese mando o no: el autor
+                // prefirió quitar el filtro que "dormía" los mandos quietos (ver DESARROLLO.md, 5.1).
                 // los golpes son pocos: se apuntan en el registro con su hora, para poder cotejarlos con la partida
                 if (hits != seat.SeenHits && _hitsSaid < 40)
                 {
                     _hitsSaid++;
                     Log.Info("  Señal del juego: golpe para el mando " + (w.Seat + 1) +
                              (!live ? " (no vibra: se está vibrando por botón)" : _rumble.Mode == RumbleRules.Kind.Off ? " (no vibra: vibración desactivada)" :
-                              !awake ? " (no vibra: ese mando lleva un rato sin moverse ni tocarse)" : !Focus() ? " (no vibra: el juego no está en primer plano)" : ""));
+                              !Focus() ? " (no vibra: el juego no está en primer plano)" : ""));
                 }
                 if (live && _rumble.Mode != RumbleRules.Kind.Off && (motor || held || shots != seat.SeenShots || hits != seat.SeenHits) &&
-                    awake && Focus())
+                    Focus())
                 {
                     if (hits != seat.SeenHits || held) w.Rumble(_rumble.HitMs); // seguido mientras dure la señal
                     else if (shots != seat.SeenShots) w.Rumble(_rumble.OnMs);

@@ -719,7 +719,6 @@ internal static class Program
         // La memoria de los juegos, simulada: nunca se abre un proceso de verdad desde las pruebas del puente
         FakeMemory? game = null;
         bridge.OpenGame = _ => game;
-        bridge.AwakeMs = 900;
         Check(bridge.Resolve(harness.Common), "la versión instalada (" + harness.Common.GetName().Version + ") tiene todo lo que usa el puente");
         ScalingHook(harness.Common, copy);
 
@@ -944,21 +943,11 @@ internal static class Program
                 Check(second.RumbleStarts - other0 >= 4 && first.RumbleStarts == n0, name + ": el motor del jugador 2 va a su mando (" + (second.RumbleStarts - other0) + " pulsos) y no al del 1");
                 second.Buttons = 0;
 
-                Thread.Sleep(1200); // nadie toca el mando 1 desde hace más de lo que dura "despierto"
+                Thread.Sleep(1200); // nadie toca el mando 1 desde hace un rato: da igual, vibra siempre que el juego lo pida
                 n0 = first.RumbleStarts;
                 memory[at.Motor1] = 1; memory[at.Hit1] = 3; Thread.Sleep(400);
-                Check(first.RumbleStarts == n0, name + ": un mando que nadie toca no vibra aunque el juego lo pida (demostración del juego)");
-                Aim(first, 0.62, 0.42); Thread.Sleep(300);   // se mueve la mira sin apretar nada: está en la mano
-                int moved = first.RumbleStarts - n0;
-                Aim(first, 0.5, 0.5); Thread.Sleep(100);
-                memory[at.Motor1] = 0; memory[at.Hit1] = 0;
-                Thread.Sleep(1500);                          // quieto otra vez, y la vibración que acaba de dar no lo mantiene despierto
-                n0 = first.RumbleStarts;
-                memory[at.Motor1] = 1; memory[at.Hit1] = 3; Thread.Sleep(400);
-                Check(moved > 0 && first.RumbleStarts == n0 && Logged("Señal del juego: golpe para el mando 1 (no vibra: ese mando lleva un rato sin moverse ni tocarse)"),
-                    name + ": un mando que se mueve vibra aunque no se apriete nada (" + moved + " pulsos); quieto otra vez, deja de hacerlo y el golpe queda apuntado en el registro");
-                first.Buttons = (ushort)WiiButtons.Plus; Thread.Sleep(300);
-                Check(first.RumbleStarts > n0, name + ": en cuanto se toca un botón, vuelve a vibrar");
+                Check(first.RumbleStarts > n0 && Logged("Señal del juego: golpe para el mando 1"),
+                    name + ": un mando que lleva un rato sin tocarse vibra igual cuando el juego lo pide, y el golpe queda apuntado en el registro");
                 harness.SetFocus(false);
                 Thread.Sleep(350);
                 n0 = first.RumbleStarts;

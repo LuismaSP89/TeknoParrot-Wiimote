@@ -111,9 +111,6 @@ public sealed class Wiimote
         _output.Enqueue(new byte[] { 0x11, (byte)(0x10 << Math.Clamp(Seat, 0, 3)) });
     }
 
-    /// <summary>¿Está el motor encendido ahora mismo?</summary>
-    public bool RumbleOn => _rumble;
-
     public void Rumble(int milliseconds)
     {
         if (milliseconds > 0) _rumbleUntil = Clock.Ms + (ulong)milliseconds;
