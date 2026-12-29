@@ -12,6 +12,10 @@
     <SelfContained>false</SelfContained>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>embedded</DebugType>
+    <!-- Que los binarios no lleven dentro la ruta de la carpeta de quien compila -->
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\'))=/_/</PathMap>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <Version>1.0.0</Version>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
