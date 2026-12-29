@@ -1032,7 +1032,8 @@ internal static class Program
             harness.EndSession(clearHandler: name.Length % 2 == 0);
             Check(WaitFor(() => !bridge.SessionActive, 1500), name + ": fin de sesión detectado");
             if (name == "DSPS")
-                Check(Logged("Señal de vibración del juego en esta sesión: ") && game is { Disposed: true }, name + ": al terminar deja el resumen de la señal en el registro y suelta la memoria del juego");
+                Check(Logged("Señal de vibración del juego en esta sesión: ") && game is { Disposed: true } &&
+              Directory.GetFiles(work, "*-historial.log", SearchOption.AllDirectories).Any(f => File.ReadAllText(f).Contains("DSPS: señal disparo1")), name + ": al terminar deja el resumen de la señal en el registro y suelta la memoria del juego");
             if (name == "HOTD4ELF2")
             {
                 Thread.Sleep(450); // lo que tarda en caducar la última renovación de la ráfaga

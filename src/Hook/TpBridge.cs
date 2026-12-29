@@ -272,6 +272,7 @@ public sealed class TpBridge
         if (summary != null) Log.Info("  Señal de vibración del juego en esta sesión: " + summary);
         var observed = signals.Observed();
         if (observed != null) Log.Info("  Memoria observada (byte, bit x veces que ha cambiado): " + observed);
+        if (summary != null) Log.Keep(_profileName + ": señal " + summary + (observed != null ? " | observado " + observed : ""));
         signals.Dispose();
     }
 
