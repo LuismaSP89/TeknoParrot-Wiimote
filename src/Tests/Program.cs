@@ -199,11 +199,17 @@ internal static class Program
         memory = new FakeMemory();
         storm.Attach(memory);
         memory[0x301348658] = 0x00; storm.Sample(t += 10);
-        memory[0x301348658] = 0x80 | 0x10; storm.Sample(t += 10);   // primer valor: todavía no es un aviso
+        memory[0x301348658] = 0x80 | 0x10; storm.Sample(t += 10);   // el primer disparo de cada uno parte de 0 y también cuenta
         memory[0x301348658] = 0x40 | 0x10; storm.Sample(t += 10);
         memory[0x301348658] = 0x80 | 0x10; storm.Sample(t += 10);
         memory[0x301348658] = 0x80 | 0x20; storm.Sample(t += 10);
-        Check(storm.Shots(0) == 2 && storm.Shots(1) == 1, "cambia: un aviso por cada alternancia, con la máscara de cada jugador (J1 " + storm.Shots(0) + ", J2 " + storm.Shots(1) + ")");
+        memory[0x301348658] = 0x00; storm.Sample(t += 10);          // el juego pone los bits a 0: no es un disparo
+        Check(storm.Shots(0) == 3 && storm.Shots(1) == 2, "cambia: un aviso por cada alternancia, con la máscara de cada jugador (J1 " + storm.Shots(0) + ", J2 " + storm.Shots(1) + ")");
+        var late = GameSignals.FromIni(empty, "DSPS")!;
+        late.Attach(memory);
+        memory[0x301348658] = 0x80; late.Sample(t += 10);           // enganchado con la partida empezada: el valor que hay no es un disparo
+        Check(late.Shots(0) == 0, "cambia: el valor que ya había al engancharse no cuenta como disparo");
+        late.Dispose();
         storm.Dispose();
 
         // Golpes: varias señales en una clave, y vibración seguida mientras dura una señal de nivel
@@ -942,6 +948,15 @@ internal static class Program
                 n0 = first.RumbleStarts;
                 memory[at.Motor1] = 1; memory[at.Hit1] = 3; Thread.Sleep(400);
                 Check(first.RumbleStarts == n0, name + ": un mando que nadie toca no vibra aunque el juego lo pida (demostración del juego)");
+                Aim(first, 0.62, 0.42); Thread.Sleep(300);   // se mueve la mira sin apretar nada: está en la mano
+                int moved = first.RumbleStarts - n0;
+                Aim(first, 0.5, 0.5); Thread.Sleep(100);
+                memory[at.Motor1] = 0; memory[at.Hit1] = 0;
+                Thread.Sleep(1500);                          // quieto otra vez, y la vibración que acaba de dar no lo mantiene despierto
+                n0 = first.RumbleStarts;
+                memory[at.Motor1] = 1; memory[at.Hit1] = 3; Thread.Sleep(400);
+                Check(moved > 0 && first.RumbleStarts == n0 && Logged("Señal del juego: golpe para el mando 1 (no vibra: ese mando lleva un rato sin moverse ni tocarse)"),
+                    name + ": un mando que se mueve vibra aunque no se apriete nada (" + moved + " pulsos); quieto otra vez, deja de hacerlo y el golpe queda apuntado en el registro");
                 first.Buttons = (ushort)WiiButtons.Plus; Thread.Sleep(300);
                 Check(first.RumbleStarts > n0, name + ": en cuanto se toca un botón, vuelve a vibrar");
                 harness.SetFocus(false);

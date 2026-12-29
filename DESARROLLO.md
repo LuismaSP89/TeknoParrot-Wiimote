@@ -216,8 +216,14 @@ Cómo se usa en `TpBridge`:
   la versión de la ficha, no se lee y vibra por botón; si tras 60 pulsaciones el juego no ha dado
   ninguna señal, se avisa y vuelve al botón (y si la señal aparece después, vuelve a mandar el
   juego); si el proceso muere, se suelta.
-- Un mando que lleva 15 s sin tocarse (y sin botones apretados) no vibra: evita que vibre sobre la
-  mesa con la demostración del juego. Sin foco tampoco.
+- Un mando que lleva 15 s sin tocarse ni moverse no vibra: evita que vibre sobre la mesa con la
+  demostración del juego. Sin foco tampoco. "Moverse" es que cambie la inclinación (acelerómetro) o
+  la mira; mientras el motor está encendido no se mira, para que no se mantenga despierto a sí
+  mismo. (Al principio solo contaban los botones, y quien esperaba un golpe sin disparar no lo
+  notaba: así se perdió una prueba.)
+- Cada golpe que da el juego se apunta en el registro con su hora ("Señal del juego: golpe para el
+  mando N", y por qué no vibra si no vibra): sirve para cotejarlo con lo que cuenta el jugador.
+- Al cerrar, el resumen se añade también a `TPWiimote-historial.log`, que se va acumulando.
 - Al terminar la sesión queda en el registro un resumen ("Señal de vibración del juego en esta
   sesión: motor1 14 veces (12,3 s, valor más alto 8); golpe1 5..."): es lo que hay que mirar para
   saber si una ficha funciona.
@@ -299,7 +305,7 @@ sh probar.sh 3 "D:/ruta/a/Teknoparrot"           además contra la TeknoParrotUi
 El segundo argumento es la carpeta de un TeknoParrot instalado. Las pruebas **no abren TeknoParrot
 ni tocan sus ficheros**: cargan su DLL, copian los perfiles de `UserProfiles` a una carpeta de
 trabajo y recorren todos los perfiles con pistola. Tiene que salir "TODO BIEN: N comprobaciones"
-(156 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
+(158 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
 La salida completa queda en `.pruebas/trabajo.out`.
 
 `src/Tests/FakeBluetooth.cs` simula el adaptador y los mandos a nivel de paquetes HCI, así que se

@@ -63,7 +63,7 @@ Hay dos formas de vibrar, y TPWiimote elige sola:
                                        vibraría la butaca o saldría el chorro de aire
    Vale para la versión del juego para la que se hizo cada ficha; con otra, o si la señal no
    aparece, se queda la vibración por botón. Solo vibra el mando de quien está jugando: uno que
-   lleve 15 segundos sin tocarse no vibra con la demostración del juego.
+   lleve 15 segundos quieto y sin tocarse (sobre la mesa) no vibra con la demostración del juego.
  - Sigue al gatillo (B). En los demás juegos: por defecto da pulsos seguidos mientras lo mantienes
    apretado (un toque corto = un pulso) y no vibra en los disparos fuera de pantalla que valen
    como recarga.

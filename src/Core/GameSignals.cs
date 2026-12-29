@@ -107,7 +107,7 @@ public sealed class GameSignals : IDisposable
     /// N es el jugador (1 a 4). En la dirección se lee UN byte. Números en hexadecimal; "base" es donde
     /// está cargado el ejecutable; [x] es el puntero de 64 bits guardado en x. Métodos:
     ///   nivel   (por omisión) activa mientras el byte (con la máscara) no sea 0; como disparo/golpe, avisa al activarse
-    ///   cambia  avisa cada vez que el valor cambia entre dos valores distintos de 0 (señales que alternan)
+    ///   cambia  avisa cada vez que el valor cambia a otro distinto de 0 (señales que alternan)
     ///   baja    avisa cada vez que el valor disminuye (munición, vida)
     ///   sube    avisa cada vez que el valor aumenta (contador de disparos)
     /// Las direcciones de estas fichas las averiguó argonlefou para sus programas DemulShooter y U-Shoot
@@ -378,7 +378,8 @@ observa = 300987370, 18
                 switch (signal.Method)
                 {
                     case Method.Level: active = value > 0; fired = active && signal.Last == 0; break;
-                    case Method.Changes: fired = value > 0 && signal.Last > 0 && value != signal.Last; break;
+                    // (también desde 0: es como están los bits antes del primer disparo de la partida)
+                    case Method.Changes: fired = value > 0 && signal.Last >= 0 && value != signal.Last; break;
                     case Method.Drops: fired = value >= 0 && signal.Last >= 0 && value < signal.Last; break;
                     case Method.Rises: fired = value >= 0 && signal.Last >= 0 && value > signal.Last; break;
                 }
