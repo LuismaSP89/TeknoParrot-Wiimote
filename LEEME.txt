@@ -51,17 +51,31 @@ los tengas en TeknoParrot.
 
 Vibración
 ---------
-El mando vibra al disparar. Los juegos no le dicen a TeknoParrot cuándo vibra la pistola de la
-máquina, así que la vibración sigue al gatillo (B), no a lo que pase en el juego: por defecto da
-pulsos seguidos mientras lo mantienes apretado (un toque corto = un pulso) y no vibra en los
-disparos fuera de pantalla que valen como recarga. En TPWiimote.ini, sección [Vibracion]:
+Hay dos formas de vibrar, y TPWiimote elige sola:
+
+ - La marca el juego. Las recreativas avisaban al arma de cuándo tenía que vibrar, y el juego lo
+   sigue anotando en su memoria. En los juegos de los que se sabe dónde, TPWiimote lo lee de ahí
+   (solo lee: no cambia nada del juego) y el mando vibra cuando lo pide el juego:
+      Luigi's Mansion                  el motor del aspirador y un golpe al capturar un fantasma
+      House of the Dead Scarlet Dawn   cada disparo y cada golpe que recibes
+      Deadstorm Pirates, Sailor Zombie, Dark Escape 4D   la vibración del arma de la máquina
+   Vale para la versión del juego para la que se hizo cada ficha; con otra, o si la señal no
+   aparece, se queda la vibración por botón. Solo vibra el mando de quien está jugando: uno que
+   lleve 15 segundos sin tocarse no vibra con la demostración del juego.
+ - Sigue al gatillo (B). En los demás juegos: por defecto da pulsos seguidos mientras lo mantienes
+   apretado (un toque corto = un pulso) y no vibra en los disparos fuera de pantalla que valen
+   como recarga.
+
+En TPWiimote.ini, sección [Vibracion]:
 
    modo = rafaga | pulso | no
    pulso_ms      duración de cada pulso
    pausa_ms      separación entre pulsos de la ráfaga (0 = vibración continua)
    disparo_fuera 1 = vibrar también al recargar disparando fuera
    botones       qué botones del mando vibran: B (lo normal) o, por ejemplo, A, B
-                 (así viene para Luigi's Mansion: A es la aspiradora y B el destello)
+   origen        juego (lo normal: manda el juego donde se pueda) | boton (siempre por botón) |
+                 ambos (las dos cosas a la vez)
+   golpe_ms      duración del pulso largo de un golpe avisado por el juego
 
 Pulsos más cortos y pausas más largas = vibración más floja. Por juego: [Vibracion.NombreDelPerfil].
 Para ajustarla a tu gusto sin abrir un juego: cambia [Vibracion], guarda y pulsa V en TPWiimote.exe.

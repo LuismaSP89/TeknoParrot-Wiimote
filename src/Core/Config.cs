@@ -78,6 +78,14 @@ public sealed class RumbleRules
     public bool OffscreenShots;
     /// <summary>Botones del mando que hacen vibrar: por defecto solo el gatillo (B).</summary>
     public WiiButtons Buttons = WiiButtons.B;
+    /// <summary>
+    /// De dónde sale la vibración: del juego si hay ficha [Memoria] para él (Auto), solo de los botones,
+    /// o de las dos cosas a la vez.
+    /// </summary>
+    public enum Origin { Auto, Button, Both }
+    public Origin Source;
+    /// <summary>Duración del pulso largo de un "golpe" avisado por el juego.</summary>
+    public int HitMs = 150;
 
     /// <summary>
     /// [Vibracion.Perfil] manda sobre [Vibracion]. Sin "modo" en ninguno de los dos vale el ajuste
@@ -101,6 +109,11 @@ public sealed class RumbleRules
         rules.OffMs = Math.Clamp(rules.OffMs, 0, 2000);
         string outside = (Value("disparo_fuera") ?? "").Trim().ToLowerInvariant();
         rules.OffscreenShots = outside is "1" or "si" or "sí" or "true" or "yes";
+        string origin = (Value("origen") ?? "").Trim().ToLowerInvariant();
+        rules.Source = origin.StartsWith("amb") || origin == "both" ? Origin.Both
+                     : origin.StartsWith("bot") || origin.StartsWith("but") ? Origin.Button : Origin.Auto; // ambos, boton/botón, juego/auto/vacío
+        if (int.TryParse(Value("golpe_ms"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int hit)) rules.HitMs = hit;
+        rules.HitMs = Math.Clamp(rules.HitMs, 10, 1000);
         if (Value("botones") is { } buttons)
         {
             rules.Buttons = WiiButtons.None;
@@ -255,8 +268,10 @@ agitar_g = 2.2
 ; ventana = 181.5, 283.5, 841.5, 653.5
 
 ; ---------------------------------------------------------------------------------------------
-; VIBRACIÓN del mando al disparar (botón B). Los juegos no le dicen a TeknoParrot cuándo vibra la
-; pistola de la máquina, así que la vibración sigue al gatillo, no a lo que pase en el juego.
+; VIBRACIÓN del mando. En los juegos de los que se sabe dónde anotan en su memoria cuándo tiene que
+; vibrar el arma (ahora: Luigi's Mansion, House of the Dead Scarlet Dawn, Deadstorm Pirates, Sailor
+; Zombie y Dark Escape 4D), TPWiimote lo lee de ahí y el mando vibra cuando lo pide el juego. En los
+; demás, o si esa señal no aparece, la vibración sigue al gatillo (botón B).
 ;   modo = no       sin vibración
 ;   modo = pulso    un pulso de pulso_ms por cada disparo
 ;   modo = rafaga   pulsos de pulso_ms separados por pausa_ms mientras mantienes el gatillo
@@ -265,6 +280,11 @@ agitar_g = 2.2
 ; vibración más floja; por debajo de unos 25 ms de pulso casi no se nota.
 ; disparo_fuera = 1 hace vibrar también los disparos fuera de pantalla que valen como recarga.
 ; botones = B es lo normal (solo vibra el gatillo); ""botones = A, B"" hace vibrar también con A.
+; origen = juego   lo normal: manda el juego donde se pueda y, donde no, los botones
+; origen = boton   siempre por botón, aunque el juego dé señal
+; origen = ambos   las dos cosas a la vez
+; golpe_ms = 150   duración del pulso largo que dan algunos juegos (un fantasma capturado, un golpe recibido)
+; Con la señal del juego, ""modo"", ""pulso_ms"" y ""pausa_ms"" siguen valiendo: marcan cómo vibra el motor.
 ; Por juego: [Vibracion.NombreDelPerfil]. La tecla V de TPWiimote.exe prueba lo que pongas en [Vibracion].
 ; ---------------------------------------------------------------------------------------------
 [Vibracion]
@@ -272,13 +292,31 @@ modo = rafaga
 pulso_ms = 50
 pausa_ms = 70
 disparo_fuera = 0
+origen = juego
+golpe_ms = 150
 
 ; La aspiradora: un zumbido flojo y seguido en vez de un tableteo
 [Vibracion.LuigisMansion]
 pulso_ms = 30
 pausa_ms = 40
-; A es la aspiradora y B el destello de la linterna: que vibren las dos
+; Si la señal del juego no aparece, vibran A (la aspiradora) y B (el destello de la linterna)
 botones = A, B
+
+; ---------------------------------------------------------------------------------------------
+; MEMORIA. Dónde anota cada juego la vibración. Las fichas de los juegos conocidos van dentro de
+; TPWiimote y no hay que escribir nada aquí. Una sección [Memoria.NombreDelPerfil] sirve para añadir
+; un juego o corregir una ficha sin recompilar (la de aquí manda sobre la incluida):
+;   proceso  = ejecutable del juego, sin .exe
+;   motor1   = dirección        vibra mientras ese byte no sea 0 (el 1 es el jugador; hasta 4)
+;   disparo1 = dirección        un pulso corto cada vez que el byte pasa de 0 a otro valor
+;   golpe1   = dirección        lo mismo, con un pulso largo (golpe_ms)
+;   jugando1 = dirección        las señales de ese jugador solo cuentan si ese byte no es 0
+;   jugando  = dirección        lo mismo para todos los jugadores a la vez
+;   md5      = MD5 del ejecutable para el que vale la ficha (opcional; varios, separados por comas)
+; Delante de la dirección puede ir ""cambia"" (avisa cuando el valor cambia entre dos valores que no
+; son 0), ""baja"" (avisa cuando disminuye: la vida) o ""sube"" (cuando aumenta: un contador de
+; disparos); detrás, ""& máscara"". Los números van en hexadecimal, ""base"" es donde está cargado el
+; ejecutable y [x] es el puntero guardado en x. Ejemplo:   disparo1 = sube [base+3087750]+3A0
 
 ; ---------------------------------------------------------------------------------------------
 ; PANTALLA. Hay juegos que solo saben dibujar a un tamaño fijo (Luigi's Mansion: 1920x1080) y no

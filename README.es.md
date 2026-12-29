@@ -28,6 +28,10 @@ ratón.
   Vienen valores para varios juegos y se cambian en un ini.
 - Recarga disparando fuera de la pantalla o agitando el mando (acelerómetro).
 - Vibración mientras se mantiene el gatillo (ráfagas o pulsos, configurable por juego).
+- Vibración marcada por el propio juego donde se conoce su señal: se lee (solo lectura) de la memoria
+  del juego, y el mando vibra cuando vibraría el arma de la máquina. De momento Luigi's Mansion
+  Arcade, The House of the Dead: Scarlet Dawn, Deadstorm Pirates, Sailor Zombie y Dark Escape 4D;
+  se pueden añadir más juegos con unas líneas en el ini.
 - La cruceta sirve, por ejemplo, de timón en Deadstorm Pirates.
 - Arreglo para juegos de resolución fija en pantallas 4K: Luigi's Mansion Arcade sale en una
   esquina a un cuarto de pantalla y no atiende a los controles. TPWiimote hace que Windows lo escale
@@ -71,8 +75,9 @@ reglas generales; el registro lista los nombres de los botones del juego para po
 
 ## Limitaciones
 
-- La vibración sigue al gatillo, no al juego: TeknoParrot no expone el retroceso de la pistola de la
-  máquina.
+- En los juegos sin señal conocida la vibración sigue al gatillo, no al juego: TeknoParrot no expone
+  el retroceso de la pistola de la máquina. Las señales conocidas valen para versiones concretas de
+  cada juego.
 - Depende de piezas internas de TeknoParrot. Si una actualización las cambia, el añadido se
   desactiva solo y lo dice en `Wiimote\TPWiimote.log`; TeknoParrot sigue funcionando con normalidad.
 
@@ -89,6 +94,10 @@ Creado por **LuismaSP89**, desarrollado con ayuda de IA (Claude).
 La parte Bluetooth es un port a C# del passthrough Bluetooth de mandos de Wii del fork
 [LuismaSP89/Cemu](https://github.com/LuismaSP89/Cemu), que deriva de CemuX y de
 [Cemu](https://github.com/cemu-project/Cemu). Gracias a los proyectos Dolphin y Cemu.
+
+Las posiciones de memoria de las señales de vibración de los juegos las averiguó argonlefou para
+[DemulShooter](https://github.com/argonlefou/DemulShooter) y
+[U-Shoot](https://github.com/argonlefou/U-Shoot); aquí no se usa código de esos proyectos.
 
 Licencia [Mozilla Public License 2.0](LICENSE).
 

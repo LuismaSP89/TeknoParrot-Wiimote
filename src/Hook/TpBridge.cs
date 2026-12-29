@@ -39,6 +39,16 @@ public sealed class TpBridge
     private readonly Seat[] _seats = { new(), new(), new(), new() };
     private RumbleRules _rumble = new();
 
+    // Vibración pedida por el propio juego (GameSignals): se lee de su memoria mientras dure la sesión
+    public int QuietPresses = 60;              // pulsaciones sin ninguna señal del juego antes de volver a vibrar por botón
+    public ulong AwakeMs = 15000;              // un mando que nadie toca no vibra (modo demostración del juego)
+    private GameSignals? _signals;
+    private int _attaching, _signalPresses;
+    private ulong _nextAttach;
+    private bool _signalMissingSaid;
+    /// <summary>Cómo se abre la memoria del juego (las pruebas ponen una simulada).</summary>
+    public Func<string, IGameMemory?> OpenGame = ProcessMemory.Find;
+
     private sealed class Seat
     {
         public object? GunRow;
@@ -48,6 +58,10 @@ public sealed class TpBridge
         public readonly Dictionary<object, int> Held = new(ReferenceEqualityComparer.Instance);
         public bool ShotOffscreen, LastB, RumbleShot, Rumbling;
         public WiiButtons LastOther, RumbleOther; // los demás botones que vibran ([Vibracion] botones)
+        public WiiButtons LastButtons;
+        public ulong LastActivity;                // última vez que cambió algún botón
+        public int SeenShots, SeenHits;           // avisos del juego ya atendidos
+        public bool MotorWas;
         public float LastX = -1, LastY = -1;
         public ulong LastWrite;
         public Seat() { for (int i = 0; i < Rows.Length; i++) Rows[i] = new List<object>(); }
@@ -174,7 +188,7 @@ public sealed class TpBridge
                 if (killed && target != null) _stale = target;
                 return;
             }
-            if (ReferenceEquals(target, _listener)) { WatchFocus(now); return; }
+            if (ReferenceEquals(target, _listener)) { WatchFocus(now); WatchSignals(now); return; }
             if (ReferenceEquals(target, _stale)) return;
             if (_listener != null) EndSession("cambio de juego");
             BeginSession(target, profile);
@@ -204,6 +218,58 @@ public sealed class TpBridge
             ? "  La ventana del juego está en primer plano: mira y botones activos"
             : "  AVISO: la ventana del juego no está en primer plano; hasta que lo esté, TeknoParrot no acepta ni la mira ni los botones (Alt+Tab o un clic en el juego)");
         if (focus && !_windowSaid) DescribeWindow();
+    }
+
+    /// <summary>
+    /// Si este juego tiene ficha [Memoria], busca su proceso para leer de él la señal de vibración.
+    /// La búsqueda va en otro hilo: no puede retrasar a los mandos.
+    /// </summary>
+    private void WatchSignals(ulong now)
+    {
+        var signals = _signals;
+        if (signals == null || signals.Attached || now < _nextAttach) return;
+        _nextAttach = now + (now - _sessionStart < 120000 ? 1000u : 5000u);
+        if (!_signalMissingSaid && now - _sessionStart > 45000)
+        {
+            _signalMissingSaid = true;
+            Log.Info("  Vibración: no aparece el proceso " + signals.ProcessName + ".exe del juego; mientras tanto, " + _rumble);
+        }
+        if (Interlocked.CompareExchange(ref _attaching, 1, 0) != 0) return;
+        var open = OpenGame;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                var memory = open(signals.ProcessName);
+                if (memory == null) return;
+                if (!signals.Accepts(memory.Path, out string md5))
+                {
+                    memory.Dispose();
+                    if (ReferenceEquals(_signals, signals))
+                    {
+                        _signals = null;
+                        Log.Info("  AVISO: el ejecutable del juego (MD5 " + md5 + ") no es la versión para la que está hecha la ficha [Memoria." + _profileName + "]; no se lee su memoria. Vibración: " + _rumble);
+                        signals.Dispose();
+                    }
+                    return;
+                }
+                if (ReferenceEquals(_signals, signals) && signals.Attach(memory))
+                    Log.Info("  Vibración: señal del juego localizada en " + memory.Name);
+                else memory.Dispose();
+            }
+            catch (Exception ex) { Log.Debug("No se pudo abrir la memoria del juego: " + ex.Message); }
+            finally { Volatile.Write(ref _attaching, 0); }
+        });
+    }
+
+    private void DropSignals()
+    {
+        var signals = _signals;
+        if (signals == null) return;
+        _signals = null;
+        var summary = signals.Summary();
+        if (summary != null) Log.Info("  Señal de vibración del juego en esta sesión: " + summary);
+        signals.Dispose();
     }
 
     /// <summary>Tamaño de la ventana del juego y quién la escala, una vez por sesión.</summary>
@@ -247,6 +313,18 @@ public sealed class TpBridge
         }
         var rules = ButtonRules.FromIni(_config.Ini, _profileName);
         _rumble = RumbleRules.FromIni(_config.Ini, _profileName, _config.RumbleMs);
+        DropSignals();
+        _signalPresses = 0; _nextAttach = 0; _signalMissingSaid = false;
+        var signalErrors = new List<string>();
+        if (_rumble.Mode != RumbleRules.Kind.Off && _rumble.Source != RumbleRules.Origin.Button)
+        {
+            var found = GameSignals.FromIni(_config.Ini, _profileName);
+            if (found != null)
+            {
+                signalErrors.AddRange(found.Errors);
+                if (found.Count != 0) _signals = found;
+            }
+        }
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = byName.Keys.ToList();
         Log.Info("Juego en marcha: perfil \"" + _profileName + "\"");
@@ -256,6 +334,7 @@ public sealed class TpBridge
             var seat = _seats[s];
             seat.Held.Clear(); Array.Clear(seat.Down); seat.ShotOffscreen = false; seat.LastB = false; seat.LastX = seat.LastY = -1;
             seat.LastOther = seat.RumbleOther = WiiButtons.None;
+            seat.LastButtons = WiiButtons.None; seat.LastActivity = 0; seat.SeenShots = seat.SeenHits = 0; seat.MotorWas = false;
             string gunMapping = "P" + (s + 1) + "LightGun";
             seat.GunRow = rows.FirstOrDefault(r => mappingOf[r] == gunMapping);
             seat.GunName = seat.GunRow == null ? "" : seat.GunRow.GetType().GetProperty("ButtonName")?.GetValue(seat.GunRow) as string ?? gunMapping;
@@ -277,7 +356,10 @@ public sealed class TpBridge
         var free = names.Where(n => !used.Contains(n) && !IsAxisRow(mappingOf[byName[n]])).ToList();
         if (free.Count != 0) Log.Info("  Botones del juego sin asignar a los mandos: " + string.Join(", ", free));
         if (_seats.All(seat => seat.GunRow == null)) Log.Info("  Aviso: este perfil no tiene pistolas (Player N Light Gun); solo se enviarán botones");
-        Log.Info("  Vibración: " + _rumble);
+        foreach (var error in signalErrors) Log.Info("  AVISO: [Memoria." + _profileName + "] " + error);
+        if (_signals == null) Log.Info("  Vibración: " + _rumble);
+        else Log.Info("  Vibración: la marca el propio juego (se lee de la memoria de " + _signals.ProcessName + ".exe" +
+                      (_signals.FromUserIni ? ", ficha de TPWiimote.ini" : "") + "). Hasta localizarla, o si no da señal: " + _rumble);
         if (ScalingGuard.Wants(_config.Ini, _profileName)) Log.Info("  Pantalla: se ha pedido que Windows escale este juego hasta llenar la pantalla");
         _listener = listener;
     }
@@ -292,6 +374,7 @@ public sealed class TpBridge
     {
         if (_listener == null) return;
         for (int s = 0; s < 4; s++) ReleaseSeat(s);
+        DropSignals();
         _stale = _listener;
         _listener = null;
         Log.Info("Fin de la sesión de juego (" + reason + ")");
@@ -309,6 +392,7 @@ public sealed class TpBridge
         seat.Held.Clear(); Array.Clear(seat.Down); seat.ShotOffscreen = false; seat.LastB = false;
         seat.RumbleShot = seat.Rumbling = false; // la ráfaga se apaga sola al dejar de pedirla
         seat.LastOther = seat.RumbleOther = WiiButtons.None;
+        seat.LastButtons = WiiButtons.None; seat.MotorWas = false;
     }
 
     private static string DeviceName(int seat) => "Wiimote " + (seat + 1).ToString(CultureInfo.InvariantCulture);
@@ -321,31 +405,72 @@ public sealed class TpBridge
         var seat = _seats[w.Seat];
         try
         {
+            ulong now = Clock.Ms;
+            bool? focusKnown = null;
+            bool Focus() => focusKnown ??= _focus == null || _focus.GetValue(listener) is true;
+
+            // La señal del propio juego manda mientras responda. Si no hay ficha, si el proceso todavía no
+            // se ha localizado o si tras muchas pulsaciones no ha dado ningún aviso, vibra por botón.
+            var signals = _signals;
+            bool attached = signals != null && signals.Attached;
+            if (attached) signals!.Sample(now);
+            var newly = w.Buttons & ~seat.LastButtons;
+            if (w.Buttons != seat.LastButtons) seat.LastActivity = now;
+            seat.LastButtons = w.Buttons;
+            if (attached && signals!.Total == 0 && (newly & _rumble.Buttons) != 0 && Focus() && ++_signalPresses == QuietPresses)
+                Log.Info("  AVISO: tras " + QuietPresses + " pulsaciones el juego no ha dado ninguna señal de vibración; se vibra por botón (si empieza a darla, se vuelve a ella)");
+            bool live = attached && (signals!.Total != 0 || _signalPresses < QuietPresses);
+            bool byButton = _rumble.Mode != RumbleRules.Kind.Off && (!live || _rumble.Source == RumbleRules.Origin.Both);
+
             bool b = (w.Buttons & WiiButtons.B) != 0;
             if (b && !seat.LastB)
             {
                 // El disparo se decide al apretar: fuera de pantalla (recarga) o normal.
                 seat.ShotOffscreen = w.HasData && w.Offscreen && seat.Rows[(int)VButton.OffscreenShot].Count != 0;
                 // Vibra si ese disparo llega al juego: con el foco en él y sin ser una recarga (salvo que se pida).
-                seat.RumbleShot = _rumble.Mode != RumbleRules.Kind.Off && (_rumble.Buttons & WiiButtons.B) != 0 &&
-                                  (!seat.ShotOffscreen || _rumble.OffscreenShots) &&
-                                  (_focus == null || _focus.GetValue(listener) is true);
+                seat.RumbleShot = byButton && (_rumble.Buttons & WiiButtons.B) != 0 &&
+                                  (!seat.ShotOffscreen || _rumble.OffscreenShots) && Focus();
                 if (seat.RumbleShot && _rumble.Mode == RumbleRules.Kind.Pulse) w.Rumble(_rumble.OnMs);
             }
             seat.LastB = b;
             // Los demás botones que se hayan pedido en [Vibracion] botones (la aspiradora de Luigi's Mansion en A)
-            var other = _rumble.Mode == RumbleRules.Kind.Off ? WiiButtons.None : w.Buttons & _rumble.Buttons & ~WiiButtons.B;
+            var other = byButton ? w.Buttons & _rumble.Buttons & ~WiiButtons.B : WiiButtons.None;
             var pressed = other & ~seat.LastOther;
             seat.LastOther = other;
             seat.RumbleOther &= other;
-            if (pressed != 0 && (_focus == null || _focus.GetValue(listener) is true))
+            if (pressed != 0 && Focus())
             {
                 seat.RumbleOther |= pressed;
                 if (_rumble.Mode == RumbleRules.Kind.Pulse) w.Rumble(_rumble.OnMs);
             }
+
+            bool motorGame = false;
+            if (attached)
+            {
+                int shots = signals!.Shots(w.Seat), hits = signals.Hits(w.Seat);
+                bool motor = signals.Motor(w.Seat);
+                // Solo vibra el mando de quien está jugando: con algún botón apretado o tocado hace poco, y con
+                // el foco en el juego. Así un mando sobre la mesa no vibra con la demostración del juego.
+                if (live && _rumble.Mode != RumbleRules.Kind.Off && (motor || shots != seat.SeenShots || hits != seat.SeenHits) &&
+                    (w.Buttons != WiiButtons.None || now - seat.LastActivity < AwakeMs) && Focus())
+                {
+                    if (hits != seat.SeenHits) w.Rumble(_rumble.HitMs);
+                    else if (shots != seat.SeenShots) w.Rumble(_rumble.OnMs);
+                    if (motor)
+                    {
+                        if (_rumble.Mode == RumbleRules.Kind.Burst) motorGame = true;
+                        else if (!seat.MotorWas) w.Rumble(_rumble.OnMs);
+                    }
+                    if (Log.Verbose && (hits != seat.SeenHits || shots != seat.SeenShots || motor != seat.MotorWas))
+                        Log.Debug("Mando " + (w.Seat + 1) + " señal del juego: " + (hits != seat.SeenHits ? "golpe " : "") +
+                                  (shots != seat.SeenShots ? "disparo " : "") + (motor != seat.MotorWas ? (motor ? "motor encendido" : "motor apagado") : ""));
+                }
+                seat.SeenShots = shots; seat.SeenHits = hits; seat.MotorWas = motor;
+            }
+
             if (_rumble.Mode == RumbleRules.Kind.Burst)
             {
-                bool burst = (b && seat.RumbleShot) || seat.RumbleOther != 0;
+                bool burst = (byButton && ((b && seat.RumbleShot) || seat.RumbleOther != 0)) || motorGame;
                 if (burst) w.RumblePattern(_rumble.OnMs, _rumble.OffMs, 250);
                 else if (seat.Rumbling) w.StopRumblePattern();
                 seat.Rumbling = burst;
@@ -353,10 +478,9 @@ public sealed class TpBridge
 
             if (seat.GunRow != null && w.PointerValid && !w.Offscreen)
             {
-                ulong now = Clock.Ms;
                 if (w.PointerX != seat.LastX || w.PointerY != seat.LastY || now - seat.LastWrite > 250)
                 {
-                    if (_focus == null || _focus.GetValue(listener) is true)
+                    if (Focus())
                     {
                         _writeGun!.Invoke(listener, new object[] { seat.GunRow, w.PointerX, w.PointerY });
                         seat.LastX = w.PointerX; seat.LastY = w.PointerY; seat.LastWrite = now;

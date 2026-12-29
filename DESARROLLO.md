@@ -35,6 +35,7 @@ TpBridge.Start()                  (src/Hook/TpBridge.cs) en un hilo de fondo
   - arranca BtHost (Bluetooth) y WiimoteManager (mandos)
   - arranca ScalingGuard (escalado de pantalla, sección 6)
   - 10 veces por segundo mira si TeknoParrot tiene un juego en marcha
+  - si el juego tiene ficha [Memoria], localiza su proceso para leer la señal de vibración (5.1)
         |
 con un juego en marcha, por cada informe de un mando (unos 200 por segundo):
   TpBridge.OnWiimote() -> llama por reflexión a métodos del oyente de RawInput de TeknoParrot
@@ -149,13 +150,63 @@ referencia). Se relee al empezar cada juego, sin cerrar TeknoParrot. Secciones:
   TeknoParrot. `|` separa alternativas (vale la primera que exista), `+` pulsa varios, `{n}` es el
   número de jugador. Gestos: `Agitar`, `FueraDePantalla`, `DisparoFuera`.
 - `[Vibracion]` y `[Vibracion.Perfil]`: `modo = rafaga|pulso|no`, `pulso_ms`, `pausa_ms`,
-  `disparo_fuera`, `botones` (qué botones del mando vibran; por defecto solo B).
+  `disparo_fuera`, `botones` (qué botones del mando vibran; por defecto solo B), `origen =
+  juego|boton|ambos`, `golpe_ms`.
+- `[Memoria.Perfil]`: ficha de la señal de vibración de un juego (5.1). Las de los juegos conocidos
+  van dentro del código; en el ini solo para añadir o corregir.
 - `[Pantalla.Perfil]`: `escalado = windows` (sección 6). Solo por juego.
 
 "Perfil" es el `ProfileName` de TeknoParrot (el nombre del XML en `UserProfiles`).
 
-La vibración sigue al botón, no al juego: TeknoParrot no expone el retroceso de las pistolas (su
-emulación JVS descarta las salidas de los juegos), así que no hay de dónde sacarlo.
+### 5.1 Vibración marcada por el juego (src/Core/GameSignals.cs)
+
+TeknoParrot no expone el retroceso de las pistolas (su emulación JVS descarta las salidas de los
+juegos), pero el juego sigue anotando en su propia memoria cuándo tiene que vibrar el arma.
+`GameSignals` lo lee del proceso del juego con `ReadProcessMemory` (**solo lectura: nunca se
+escribe ni se inyecta nada en el juego**) y lo reduce a tres cosas por jugador:
+
+- `motor`: vibra mientras la señal esté activa, con el patrón de `[Vibracion]` (modo, pulso, pausa);
+- `disparo`: un pulso de `pulso_ms` por aviso;
+- `golpe`: un pulso de `golpe_ms` (150) por aviso.
+
+Cada juego guarda la señal en un sitio distinto, así que hace falta una **ficha por juego**. Las
+incluidas están en `GameSignals.BuiltIn`, en formato ini, con la sintaxis explicada en su
+comentario: `proceso`, `md5` (versiones del ejecutable para las que vale), `motorN`/`disparoN`/
+`golpeN` = `[nivel|cambia|baja|sube] dirección [& máscara]`, `jugandoN` y `jugando` (condiciones).
+La dirección es una expresión en hexadecimal con `base` (dónde está cargado el ejecutable) y
+`[x]` (puntero de 64 bits guardado en x); se lee un byte. Una sección `[Memoria.Perfil]` en
+`TPWiimote.ini` manda sobre la incluida: sirve para probar o corregir una ficha sin recompilar.
+
+Fichas actuales (diciembre de 2026): `LuigisMansion`, `HOTDSD` (solo la versión SDET), y los tres de
+System 357 sobre RPCS3 (`DSPS`, `AKB48`, `DarkEscape4D`; ahí las direcciones son de la memoria de
+la consola emulada, que RPCS3 coloca a partir de 0x300000000, y no dependen de la versión de
+rpcs3.exe). Las direcciones salen de DemulShooter y de su sucesor U-Shoot, de argonlefou
+(U-Shoot es GPL-3.0: **se toman las direcciones como dato y se cita, no se copia código**).
+
+Para añadir un juego: mirar si U-Shoot lo tiene (`U-Shoot/Games/Game_*.cs`, método
+`UpdateOutputValues`) y pasar a una ficha lo que lea **sin inyectar código**. Lo que U-Shoot saca
+con "code caves" (código inyectado en el juego: por ejemplo el retroceso de Silent Hill) aquí no se
+puede usar. Pendientes conocidos: Silent Hill (solo sería legible la vida, es un `float` tras
+punteros de 32 bits, que el lector actual no sabe leer) y House of the Dead 4 (el `hod4Mn_HD.elf`
+del autor no es ninguna de las revisiones que U-Shoot conoce).
+
+Cómo se usa en `TpBridge`:
+
+- `BeginSession` busca la ficha; `WatchSignals` (desde `Poll`) localiza el proceso por nombre en un
+  hilo del pool (no puede retrasar a los mandos), comprueba el MD5 y engancha. `OpenGame` es el
+  punto donde las pruebas ponen una memoria simulada.
+- `OnWiimote` llama a `GameSignals.Sample` (lee como mucho cada 3 ms) y aplica la vibración. Mientras
+  la señal está enganchada manda el juego y los botones dejan de vibrar (`origen = ambos` suma las
+  dos cosas).
+- Reservas, todas automáticas: hasta localizar el proceso vibra por botón; si el ejecutable no es
+  la versión de la ficha, no se lee y vibra por botón; si tras 60 pulsaciones el juego no ha dado
+  ninguna señal, se avisa y vuelve al botón (y si la señal aparece después, vuelve a mandar el
+  juego); si el proceso muere, se suelta.
+- Un mando que lleva 15 s sin tocarse (y sin botones apretados) no vibra: evita que vibre sobre la
+  mesa con la demostración del juego. Sin foco tampoco.
+- Al terminar la sesión queda en el registro un resumen ("Señal de vibración del juego en esta
+  sesión: motor1 14 veces (12,3 s, valor más alto 8); golpe1 5..."): es lo que hay que mirar para
+  saber si una ficha funciona.
 
 ## 6. Escalado de pantalla (src/Core/Scaling.cs)
 
@@ -199,6 +250,7 @@ src/Core/Bt/                  adaptador WinUSB, HCI/L2CAP, emparejamientos
 src/Core/Wii/                 mando y puntero
 src/Core/Config.cs            ini, reglas de botones y de vibración, texto por defecto
 src/Core/Scaling.cs           escalado de pantalla
+src/Core/GameSignals.cs       vibración marcada por el juego: fichas, lectura de memoria, señales
 src/Core/Util.cs              registro (Log), reloj, ini, direcciones Bluetooth
 src/Tool/Program.cs           TPWiimote.exe: prueba en vivo, emparejar (S), calibrar (C), vibración (V);
                               "TPWiimote.exe adaptadores" lista lo que ve; "calibrar" entra calibrando
@@ -233,7 +285,7 @@ sh probar.sh 3 "D:/ruta/a/Teknoparrot"           además contra la TeknoParrotUi
 El segundo argumento es la carpeta de un TeknoParrot instalado. Las pruebas **no abren TeknoParrot
 ni tocan sus ficheros**: cargan su DLL, copian los perfiles de `UserProfiles` a una carpeta de
 trabajo y recorren todos los perfiles con pistola. Tiene que salir "TODO BIEN: N comprobaciones"
-(111 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
+(150 en la última versión). Son sensibles al tiempo: repetir varias veces antes de dar algo por bueno.
 La salida completa queda en `.pruebas/trabajo.out`.
 
 `src/Tests/FakeBluetooth.cs` simula el adaptador y los mandos a nivel de paquetes HCI, así que se
@@ -269,6 +321,7 @@ Cosas ya aprendidas, para no repetirlas:
 - El botón A no vibra, para poder disparar sin vibración en los juegos de dos gatillos. Excepción:
   Luigi's Mansion, donde vibran A (aspiradora) y B (destello).
 - Agitar el mando recarga en todo juego que tenga botón de recarga.
+- En la memoria de los juegos solo se lee. Nada de inyectar código ni de escribir en ellos.
 - Nada de pasos manuales para el usuario (claves de registro, .bat): lo que haga falta lo hace el
   añadido solo, y todo tiene que seguir siendo portable dentro de la carpeta `Wiimote`.
 - Las pruebas con juegos reales las hace el autor; quien desarrolle prepara la versión y dice qué

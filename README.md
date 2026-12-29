@@ -29,6 +29,10 @@ mouse support uses.
   for several games, editable in an ini file.
 - Reload by shooting off-screen or by shaking the remote (accelerometer).
 - Rumble while the trigger is held (bursts or single pulses, configurable per game).
+- Game-driven rumble where the game's own signal is known: it is read (read-only) from the game's
+  memory, so the remote rumbles when the cabinet gun would. Luigi's Mansion Arcade, The House of
+  the Dead: Scarlet Dawn, Deadstorm Pirates, Sailor Zombie and Dark Escape 4D for now; more games
+  can be added with a few lines in the ini.
 - D-pad usable for things like the ship's wheel in Deadstorm Pirates.
 - Fix for fixed-resolution games on 4K screens: Luigi's Mansion Arcade opens in a corner at a
   quarter of the screen and ignores input on a 4K desktop. TPWiimote makes Windows scale it to
@@ -83,7 +87,8 @@ the log lists the game's button names so you can map them.
 ## Limitations
 
 - The interface, the ini file and the log are in Spanish (the manual is `LEEME.txt`).
-- Rumble follows the trigger, not the game: TeknoParrot does not expose the cabinet's gun recoil.
+- In games without a known signal, rumble follows the trigger, not the game: TeknoParrot does not
+  expose the cabinet's gun recoil. The known signals are tied to specific versions of each game.
 - It relies on TeknoParrot internals. If a TeknoParrot update changes them, the add-on disables
   itself and says so in `Wiimote\TPWiimote.log`; TeknoParrot keeps working normally.
 
@@ -106,6 +111,10 @@ Created by **LuismaSP89**, developed with AI assistance (Claude).
 The Bluetooth host is a C# port of the Wii Remote Bluetooth passthrough in the
 [LuismaSP89/Cemu](https://github.com/LuismaSP89/Cemu) fork, which derives from CemuX and
 [Cemu](https://github.com/cemu-project/Cemu). Thanks to the Dolphin and Cemu projects.
+
+The memory locations of the games' rumble signals were found by argonlefou for
+[DemulShooter](https://github.com/argonlefou/DemulShooter) and
+[U-Shoot](https://github.com/argonlefou/U-Shoot); no code from those projects is used here.
 
 Licensed under the [Mozilla Public License 2.0](LICENSE).
 

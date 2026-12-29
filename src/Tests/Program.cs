@@ -50,6 +50,7 @@ internal static class Program
             Geometry();
             Files();
             Scaling(work);
+            Signals();
             EndToEnd(work, tp);
         }
         catch (Exception ex)
@@ -63,6 +64,185 @@ internal static class Program
     }
 
     // ---------------------------------------------------------------------------------------------
+
+    /// <summary>Memoria de un juego de mentira: lo que se escriba aquí es lo que "lee" TPWiimote.</summary>
+    private sealed class FakeMemory : IGameMemory
+    {
+        private readonly Dictionary<ulong, byte> _bytes = new();
+        public string Name => "juego simulado";
+        public ulong Base { get; set; } = 0x140000000;
+        public string? Path { get; set; }
+        public bool Alive { get; set; } = true;
+        public bool Disposed;
+        public int Reads;
+
+        public byte this[ulong address]
+        {
+            get { lock (_bytes) return _bytes.TryGetValue(address, out var b) ? b : (byte)0; }
+            set { lock (_bytes) _bytes[address] = value; }
+        }
+
+        public void Pointer(ulong at, ulong value)
+        {
+            lock (_bytes) for (int i = 0; i < 8; i++) _bytes[at + (ulong)i] = (byte)(value >> (8 * i));
+        }
+
+        public bool Read(ulong address, Span<byte> buffer)
+        {
+            lock (_bytes)
+            {
+                Reads++;
+                for (int i = 0; i < buffer.Length; i++)
+                    if (!_bytes.TryGetValue(address + (ulong)i, out buffer[i])) return false; // memoria sin mapear
+                return true;
+            }
+        }
+
+        public void Dispose() => Disposed = true;
+
+        /// <summary>La disposición de Luigi's Mansion: devuelve dónde quedan motor1, motor2, golpe1 y golpe2.</summary>
+        public (ulong Motor1, ulong Motor2, ulong Hit1, ulong Hit2) Luigi()
+        {
+            Pointer(Base + 0x4F6C98, 0x20000000); Pointer(0x20000000, 0x20001000); Pointer(0x20001000 + 0x18, 0x20002000);
+            var at = (0x20002000ul + 0x2C, 0x20002000ul + 0x30, 0x20002000ul + 0x44, 0x20002000ul + 0x48);
+            this[at.Item1] = 0; this[at.Item2] = 0; this[at.Item3] = 0; this[at.Item4] = 0;
+            return at;
+        }
+
+        /// <summary>La de Scarlet Dawn: alguien jugando, jugando1, contador de disparos del jugador 1 y vida del jugador 1.</summary>
+        public (ulong Anyone, ulong Playing1, ulong Shots1, ulong Life1) ScarletDawn()
+        {
+            Pointer(Base + 0x3087750, 0x30000000);
+            var at = (Base + 0x3238B58, 0x30000000ul + 0x231, 0x30000000ul + 0x3A0, 0x30000000ul + 0x364);
+            this[at.Item1] = 0; this[at.Item2] = 0; this[at.Item3] = 0; this[at.Item4] = 0;
+            this[0x30000000ul + 0x232] = 0; this[0x30000000ul + 0x478] = 0; this[0x30000000ul + 0x43C] = 0;
+            return at;
+        }
+    }
+
+    /// <summary>La vibración pedida por el juego: fichas, direcciones y las tres formas de detectar un aviso.</summary>
+    private static void Signals()
+    {
+        Console.WriteLine();
+        Console.WriteLine("== Señal de vibración del juego (lectura de memoria simulada) ==");
+        var empty = new Ini();
+        var known = new[] { "LuigisMansion", "HOTDSD", "DSPS", "AKB48", "DarkEscape4D" };
+        var loaded = known.Select(k => GameSignals.FromIni(empty, k)).ToList();
+        Check(loaded.All(g => g != null && g.Errors.Count == 0 && g.Count >= 2 && g.ProcessName.Length != 0 && !g.FromUserIni),
+            "las cinco fichas incluidas se entienden sin errores (" + string.Join(", ", loaded.Select(g => g == null ? "?" : g.ProcessName + ":" + g.Count)) + ")");
+        Check(GameSignals.FromIni(empty, "SilentHill") == null, "un juego sin ficha no tiene señal: seguirá vibrando por botón");
+
+        ulong t = 200000;
+        // Luigi's Mansion: motor (nivel) y golpe (nivel, avisa al activarse), tras una cadena de punteros
+        var luigi = GameSignals.FromIni(empty, "LuigisMansion")!;
+        var memory = new FakeMemory();
+        Check(luigi.Attach(memory) && luigi.Attached, "se engancha a la memoria del juego");
+        luigi.Sample(t += 10);
+        Check(!luigi.Motor(0) && luigi.Total == 0, "con el juego todavía cargando (punteros sin rellenar) no hay señal ni errores");
+        var at = memory.Luigi();
+        luigi.Sample(t += 10);
+        memory[at.Motor1] = 1; luigi.Sample(t += 10);
+        bool on = luigi.Motor(0) && !luigi.Motor(1);
+        memory[at.Motor1] = 0; memory[at.Motor2] = 7; luigi.Sample(t += 10);
+        Check(on && !luigi.Motor(0) && luigi.Motor(1), "motor: activo mientras el byte no sea 0, cada jugador el suyo");
+        memory[at.Hit1] = 3; luigi.Sample(t += 10);
+        memory[at.Hit1] = 2; luigi.Sample(t += 10);
+        memory[at.Hit1] = 0; luigi.Sample(t += 10);
+        memory[at.Hit1] = 3; luigi.Sample(t += 10);
+        Check(luigi.Hits(0) == 2 && luigi.Hits(1) == 0 && luigi.Shots(0) == 0, "golpe: un aviso cada vez que la señal se activa, no mientras dura (" + luigi.Hits(0) + ")");
+        int reads = memory.Reads;
+        luigi.Sample(t += 1);
+        Check(memory.Reads == reads, "no lee más a menudo de lo necesario (cada 3 ms como mucho)");
+        luigi.Sample(t += 10);
+        Check(memory.Reads - reads <= 8, "los punteros compartidos se leen una sola vez por pasada (" + (memory.Reads - reads) + " lecturas para 4 señales)");
+        memory.Alive = false; luigi.Sample(t += 1500);
+        Check(!luigi.Attached && memory.Disposed && !luigi.Motor(1), "si el juego se cierra, se suelta su memoria y el motor queda apagado");
+        Check(luigi.Summary() is { } summary && summary.Contains("motor2 1 veces") && summary.Contains("golpe1 2"), "resumen para el registro: " + luigi.Summary());
+        luigi.Dispose();
+        Check(!luigi.Attach(new FakeMemory()), "una sesión terminada ya no se engancha a nada");
+
+        // Scarlet Dawn: disparo = sube el contador de disparos, golpe = baja la vida, solo mientras se juega
+        var dawn = GameSignals.FromIni(empty, "HOTDSD")!;
+        memory = new FakeMemory();
+        var sd = memory.ScarletDawn();
+        dawn.Attach(memory);
+        memory[sd.Shots1] = 6; memory[sd.Life1] = 3; dawn.Sample(t += 10);
+        memory[sd.Shots1] = 7; dawn.Sample(t += 10);
+        memory[sd.Playing1] = 1; dawn.Sample(t += 10);
+        memory[sd.Shots1] = 8; memory[sd.Life1] = 2; dawn.Sample(t += 10);
+        Check(dawn.Shots(0) == 0 && dawn.Hits(0) == 0, "sin nadie jugando (jugando = 0, o jugando1 = 0) no cuenta nada");
+        memory[sd.Anyone] = 1; dawn.Sample(t += 10);
+        memory[sd.Shots1] = 9; dawn.Sample(t += 10);
+        memory[sd.Shots1] = 12; dawn.Sample(t += 10);
+        memory[sd.Life1] = 1; dawn.Sample(t += 10);
+        memory[sd.Life1] = 3; dawn.Sample(t += 10);  // un botiquín: sube
+        Check(dawn.Shots(0) == 2 && dawn.Hits(0) == 1 && dawn.Shots(1) == 0, "sube y baja: un disparo cada vez que avanza el contador (" + dawn.Shots(0) + ") y un golpe al perder vida, no al ganarla (" + dawn.Hits(0) + ")");
+        memory[sd.Playing1] = 0; dawn.Sample(t += 10);
+        memory[sd.Shots1] = 0; memory[sd.Life1] = 0; dawn.Sample(t += 10);
+        memory[sd.Playing1] = 1; memory[sd.Shots1] = 1; memory[sd.Life1] = 3; dawn.Sample(t += 10);
+        Check(dawn.Shots(0) == 2 && dawn.Hits(0) == 1, "al terminar la partida y empezar otra no se cuelan avisos");
+        dawn.Dispose();
+
+        // La ficha solo vale para la versión del ejecutable para la que se hizo
+        string exe = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tpwiimote-prueba-" + Environment.ProcessId + ".bin");
+        File.WriteAllText(exe, "esto no es Scarlet Dawn");
+        var picky = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\nmd5 = 00112233445566778899aabbccddeeff, " +
+            Convert.ToHexString(System.Security.Cryptography.MD5.HashData(File.ReadAllBytes(exe))) + "\nmotor1 = 100000"), "X")!;
+        bool same = picky.Accepts(exe, out _);
+        bool other = GameSignals.FromIni(empty, "HOTDSD")!.Accepts(exe, out string seen);
+        File.Delete(exe);
+        Check(same && !other && seen.Length == 32 && GameSignals.FromIni(empty, "DSPS")!.Accepts(exe, out _) && picky.Accepts(null, out _),
+            "md5: la ficha se usa con el ejecutable para el que se hizo y se rechaza con otro; sin md5 en la ficha vale cualquiera");
+
+        // System 357: dos bits por jugador que alternan con cada aviso
+        var storm = GameSignals.FromIni(empty, "DSPS")!;
+        memory = new FakeMemory();
+        storm.Attach(memory);
+        memory[0x301348658] = 0x00; storm.Sample(t += 10);
+        memory[0x301348658] = 0x80 | 0x10; storm.Sample(t += 10);   // primer valor: todavía no es un aviso
+        memory[0x301348658] = 0x40 | 0x10; storm.Sample(t += 10);
+        memory[0x301348658] = 0x80 | 0x10; storm.Sample(t += 10);
+        memory[0x301348658] = 0x80 | 0x20; storm.Sample(t += 10);
+        Check(storm.Shots(0) == 2 && storm.Shots(1) == 1, "cambia: un aviso por cada alternancia, con la máscara de cada jugador (J1 " + storm.Shots(0) + ", J2 " + storm.Shots(1) + ")");
+        storm.Dispose();
+
+        // Fichas escritas por el usuario
+        var ini = Ini.Parse("[Memoria.DSPS]\nproceso = otro.exe\nmotor3 = 0x1000 + 20 - 8 & 0F\n[Memoria.Raro]\nproceso = x\nmotor1 = [base+10\ndisparo9 = 100\ncosa1 = 100\ngolpe2 = baja zz\nmotor2 = cambia 500000 & 3\n" +
+                            "[Memoria.SinProceso]\nmotor1 = 100000");
+        var own = GameSignals.FromIni(ini, "DSPS")!;
+        memory = new FakeMemory();
+        own.Attach(memory);
+        memory[0x1018] = 0xF0; own.Sample(t += 10);
+        bool masked = !own.Motor(2);
+        memory[0x1018] = 0xF1; own.Sample(t += 10);
+        Check(own.FromUserIni && own.ProcessName == "otro.exe" && own.Count == 1 && masked && !own.Motor(2),
+            "la ficha del ini manda sobre la incluida; una dirección por debajo de 64 KB se ignora");
+        own.Dispose();
+        var odd = GameSignals.FromIni(ini, "Raro")!;
+        Check(odd.Errors.Count == 4 && odd.Count == 1, "las líneas mal escritas se señalan una a una y las buenas siguen valiendo (" + odd.Errors.Count + " avisos)");
+        foreach (var error in odd.Errors) Console.WriteLine("        | " + error);
+        memory = new FakeMemory();
+        odd.Attach(memory);
+        memory[0x500000] = 1; odd.Sample(t += 10);
+        memory[0x500000] = 2; odd.Sample(t += 10);
+        Check(!odd.Motor(1) && odd.Shots(1) == 1, "un motor con una señal que alterna se trata como disparos");
+        odd.Dispose();
+        var bad = GameSignals.FromIni(ini, "SinProceso")!;
+        Check(bad.Count == 0 && bad.Errors.Count == 1, "una ficha sin \"proceso\" no se usa");
+
+        var rules = RumbleRules.FromIni(Ini.Parse("[Vibracion]\nmodo = rafaga\n[Vibracion.A]\norigen = boton\n[Vibracion.B]\norigen = ambos\ngolpe_ms = 300\n[Vibracion.C]\norigen = juego"), "A", 0);
+        var both = RumbleRules.FromIni(Ini.Parse("[Vibracion]\nmodo = rafaga\n[Vibracion.B]\norigen = ambos\ngolpe_ms = 300"), "B", 0);
+        var auto = RumbleRules.FromIni(Ini.Parse("[Vibracion]\nmodo = rafaga"), "C", 0);
+        Check(rules.Source == RumbleRules.Origin.Button && both.Source == RumbleRules.Origin.Both && both.HitMs == 300 &&
+              auto.Source == RumbleRules.Origin.Auto && auto.HitMs == 150, "[Vibracion] origen = boton / ambos / juego y golpe_ms");
+
+        // La memoria de un proceso de verdad: este mismo
+        using var self = ProcessMemory.Find(System.Diagnostics.Process.GetCurrentProcess().ProcessName);
+        var header = new byte[2];
+        Check(self != null && self.Alive && self.Base != 0 && self.Read(self.Base, header) && header[0] == (byte)'M' && header[1] == (byte)'Z' &&
+              !self.Read(0x10, header), "lectura real de la memoria de un proceso (el de las pruebas): cabecera del ejecutable en \"base\"");
+        Check(ProcessMemory.Find("no-existe-este-proceso-" + Environment.ProcessId) == null, "un proceso que no existe no se encuentra");
+    }
 
     /// <summary>El escalado por Windows de los juegos de tamaño fijo, contra una clave de registro de prueba.</summary>
     private static void Scaling(string work)
@@ -491,6 +671,10 @@ internal static class Program
         Environment.CurrentDirectory = copy;
 
         var harness = new TpHarness(tp);
+        // La memoria de los juegos, simulada: nunca se abre un proceso de verdad desde las pruebas del puente
+        FakeMemory? game = null;
+        bridge.OpenGame = _ => game;
+        bridge.AwakeMs = 900;
         Check(bridge.Resolve(harness.Common), "la versión instalada (" + harness.Common.GetName().Version + ") tiene todo lo que usa el puente");
         ScalingHook(harness.Common, copy);
 
@@ -508,6 +692,8 @@ internal static class Program
             first.Buttons = 0; second.Buttons = 0;
             Aim(first, 0.5, 0.5); Aim(second, 0.5, 0.5);
             Thread.Sleep(150);
+            game = null;
+            bridge.QuietPresses = 60;
             harness.StartSession(profile);
             if (!WaitFor(() => bridge.SessionActive && bridge.ProfileName == TpHarness.Get<string>(profile, "ProfileName"), 2000))
             {
@@ -678,10 +864,136 @@ internal static class Program
                 Thread.Sleep(300);
             }
 
+            if (name == "LuigisMansion")
+            {
+                // Ahora con la señal del propio juego: manda el juego, no los botones
+                var memory = new FakeMemory();
+                var at = memory.Luigi();
+                lock (LogLines) LogLines.Clear();
+                game = memory;
+                Check(WaitFor(() => Logged("señal del juego localizada"), 4000), name + ": localiza el proceso del juego y lo dice en el registro");
+                Thread.Sleep(200);
+                int n0 = first.RumbleStarts, other0 = second.RumbleStarts;
+                first.Buttons = (ushort)WiiButtons.A; Thread.Sleep(500);
+                Check(first.RumbleStarts == n0, name + ": con la señal del juego, apretar A ya no vibra por sí solo (" + (first.RumbleStarts - n0) + ")");
+                memory[at.Motor1] = 1; Thread.Sleep(700);
+                int motor = first.RumbleStarts - n0;
+                memory[at.Motor1] = 0;
+                bool stops = WaitFor(() => !first.Rumble, 400);
+                Thread.Sleep(350);
+                Check(motor >= 6 && motor <= 14 && stops && first.RumbleStarts - n0 <= motor + 1 && second.RumbleStarts == other0,
+                    name + ": el motor del aspirador del jugador 1 hace vibrar su mando (" + motor + " pulsos en 0,7 s), para con él y el otro mando no vibra");
+
+                n0 = first.RumbleStarts;
+                memory[at.Hit1] = 3; Thread.Sleep(60); memory[at.Hit1] = 0;
+                bool hitOn = WaitFor(() => first.Rumble, 200);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                bool hitOff = WaitFor(() => !first.Rumble, 600);
+                Check(hitOn && hitOff && first.RumbleStarts - n0 == 1 && watch.ElapsedMilliseconds >= 60 && second.RumbleStarts == other0,
+                    name + ": un fantasma capturado da un solo pulso largo (" + watch.ElapsedMilliseconds + " ms más tras detectarlo)");
+
+                first.Buttons = 0; second.Buttons = (ushort)WiiButtons.A; Thread.Sleep(150);
+                n0 = first.RumbleStarts; other0 = second.RumbleStarts;
+                memory[at.Motor2] = 1; Thread.Sleep(500); memory[at.Motor2] = 0;
+                WaitFor(() => !second.Rumble, 400);
+                Check(second.RumbleStarts - other0 >= 4 && first.RumbleStarts == n0, name + ": el motor del jugador 2 va a su mando (" + (second.RumbleStarts - other0) + " pulsos) y no al del 1");
+                second.Buttons = 0;
+
+                Thread.Sleep(1200); // nadie toca el mando 1 desde hace más de lo que dura "despierto"
+                n0 = first.RumbleStarts;
+                memory[at.Motor1] = 1; memory[at.Hit1] = 3; Thread.Sleep(400);
+                Check(first.RumbleStarts == n0, name + ": un mando que nadie toca no vibra aunque el juego lo pida (demostración del juego)");
+                first.Buttons = (ushort)WiiButtons.Plus; Thread.Sleep(300);
+                Check(first.RumbleStarts > n0, name + ": en cuanto se toca un botón, vuelve a vibrar");
+                harness.SetFocus(false);
+                Thread.Sleep(350);
+                n0 = first.RumbleStarts;
+                Thread.Sleep(400);
+                harness.SetFocus(true);
+                Check(first.RumbleStarts == n0, name + ": sin el foco en el juego tampoco vibra con la señal del juego");
+                memory[at.Motor1] = 0; memory[at.Hit1] = 0; first.Buttons = 0;
+                Thread.Sleep(300);
+
+                // El juego se cierra por su cuenta: se vuelve a la vibración por botón
+                game = null; memory.Alive = false;
+                Thread.Sleep(1300);
+                n0 = first.RumbleStarts;
+                first.Buttons = (ushort)WiiButtons.A; Thread.Sleep(400); first.Buttons = 0;
+                Check(memory.Disposed && first.RumbleStarts - n0 >= 3, name + ": si se pierde el proceso del juego, vuelve a vibrar por botón (" + (first.RumbleStarts - n0) + " pulsos)");
+                Thread.Sleep(300);
+            }
+
+            if (name == "HOTDSD")
+            {
+                var memory = new FakeMemory();
+                var at = memory.ScarletDawn();
+                memory[at.Anyone] = 1; memory[at.Playing1] = 1; memory[at.Shots1] = 10; memory[at.Life1] = 3;
+                lock (LogLines) LogLines.Clear();
+                game = memory;
+                Check(WaitFor(() => Logged("señal del juego localizada"), 4000), name + ": localiza el proceso del juego");
+                Thread.Sleep(200);
+                first.Buttons = (ushort)WiiButtons.B; Thread.Sleep(100);
+                int n0 = first.RumbleStarts;
+                for (int i = 0; i < 4; i++) { memory[at.Shots1] = (byte)(11 + i); Thread.Sleep(150); }
+                Thread.Sleep(100);
+                int shots = first.RumbleStarts - n0;
+                Thread.Sleep(300);
+                Check(shots == 4 && first.RumbleStarts - n0 == 4 && !first.Rumble, name + ": un pulso por cada disparo que cuenta el juego (" + shots + " de 4), y ninguno más con el gatillo mantenido");
+                first.Buttons = 0; Thread.Sleep(100);
+
+                // Otra versión del ejecutable: la ficha no vale y se queda la vibración por botón
+                harness.EndSession(clearHandler: true);
+                WaitFor(() => !bridge.SessionActive, 1500);
+                string exe = Path.Combine(work, "otro-volcado.exe");
+                File.WriteAllText(exe, "otra versión del juego");
+                var wrong = new FakeMemory { Path = exe };
+                lock (LogLines) LogLines.Clear();
+                game = wrong;
+                harness.StartSession(profile);
+                bool refused = WaitFor(() => Logged("no es la versión para la que está hecha la ficha"), 4000);
+                Thread.Sleep(200);
+                n0 = first.RumbleStarts;
+                first.Buttons = (ushort)WiiButtons.B; Thread.Sleep(400); first.Buttons = 0; Thread.Sleep(300);
+                Check(refused && wrong.Disposed && wrong.Reads == 0 && first.RumbleStarts - n0 >= 3,
+                    name + ": con otra versión del ejecutable no se lee su memoria, se avisa y vibra por botón (" + (first.RumbleStarts - n0) + " pulsos)");
+                game = null;
+            }
+
+            if (name == "DSPS")
+            {
+                bridge.QuietPresses = 3;
+                var memory = new FakeMemory();
+                memory[0x301348658] = 0x80 | 0x20;
+                lock (LogLines) LogLines.Clear();
+                game = memory;
+                Check(WaitFor(() => Logged("señal del juego localizada"), 4000), name + ": localiza el proceso del juego");
+                Thread.Sleep(200);
+                int n0 = first.RumbleStarts;
+                for (int i = 0; i < 2; i++) { first.Buttons = (ushort)WiiButtons.B; Thread.Sleep(150); first.Buttons = 0; Thread.Sleep(150); }
+                bool quiet = first.RumbleStarts == n0;
+                first.Buttons = (ushort)WiiButtons.B; Thread.Sleep(100); first.Buttons = 0; Thread.Sleep(200);
+                bool said = Logged("el juego no ha dado ninguna señal de vibración");
+                n0 = first.RumbleStarts;
+                first.Buttons = (ushort)WiiButtons.B; Thread.Sleep(500); first.Buttons = 0; Thread.Sleep(300);
+                int byButton = first.RumbleStarts - n0;
+                Check(quiet && said && byButton >= 3, name + ": si el juego no da señal, tras 3 pulsaciones se avisa y se vuelve a vibrar por botón (" + byButton + " pulsos)");
+                // y si la señal aparece más tarde, vuelve a mandar el juego
+                first.Buttons = (ushort)WiiButtons.B; Thread.Sleep(100);
+                memory[0x301348658] = 0x40 | 0x20; Thread.Sleep(450);
+                n0 = first.RumbleStarts;
+                Thread.Sleep(500);
+                int held = first.RumbleStarts - n0;
+                memory[0x301348658] = 0x80 | 0x20; Thread.Sleep(200);
+                Check(held == 0 && first.RumbleStarts - n0 == 1, name + ": cuando el juego empieza a dar señal, vuelve a mandar él (0 pulsos por botón: " + held + "; 1 por el aviso: " + (first.RumbleStarts - n0) + ")");
+                first.Buttons = 0; Thread.Sleep(200);
+            }
+
             // Fin de sesión con el gatillo apretado
             first.Buttons = (ushort)WiiButtons.B; Thread.Sleep(120);
             harness.EndSession(clearHandler: name.Length % 2 == 0);
             Check(WaitFor(() => !bridge.SessionActive, 1500), name + ": fin de sesión detectado");
+            if (name == "DSPS")
+                Check(Logged("Señal de vibración del juego en esta sesión: ") && game is { Disposed: true }, name + ": al terminar deja el resumen de la señal en el registro y suelta la memoria del juego");
             if (name == "HOTD4ELF2")
             {
                 Thread.Sleep(450); // lo que tarda en caducar la última renovación de la ráfaga
