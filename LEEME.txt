@@ -1,0 +1,127 @@
+TPWiimote - mandos de Wii como pistolas en TeknoParrot
+=======================================================
+
+Qué es
+------
+Un añadido para TeknoParrot que conecta los mandos de Wii directamente (por el mismo adaptador
+Bluetooth con driver WinUSB que usas con el "Bluetooth passthrough" de Dolphin y Cemu) y los
+convierte en pistolas: el puntero infrarrojo es la mira y los botones son el gatillo, recarga,
+start, moneda... Hasta 4 mandos; el primero que se conecta es el jugador 1.
+
+No instala drivers ni toca ningún fichero de TeknoParrot. Todo vive en esta carpeta "Wiimote";
+para quitarlo basta con borrarla.
+
+Qué hace falta
+--------------
+ - El adaptador Bluetooth del passthrough (057e:0305 o el que uses) enchufado, con su driver WinUSB.
+ - La barra sensora encendida, encima o debajo de la pantalla.
+ - Dolphin y Cemu cerrados (el adaptador solo lo puede usar un programa a la vez).
+ - Juegos de pistola de TeknoParrot con "Input API" = RawInput (es como los tienes ya).
+
+Primer uso
+----------
+ 1. Enchufa el adaptador y abre TPWiimote.exe (prueba en vivo, sin TeknoParrot).
+    Arriba dice si ha encontrado el adaptador. Pulsa un botón del mando: los mandos que ya tenías
+    emparejados con Cemu o Dolphin en ese adaptador se reconocen solos. Para un mando nuevo pulsa
+    la tecla S y luego el botón rojo SYNC del mando (solo hace falta una vez).
+ 2. Calibra: pulsa C en esa misma ventana (o ejecuta "TPWiimote.exe calibrar"). Desde donde vayas a
+    jugar, apunta a cada esquina de la pantalla cuando te la pida y aprieta B. Son cuatro disparos.
+    Con las cuatro esquinas el puntero queda exacto estés donde estés (centrado, a un lado, de pie o
+    sentado); si cambias mucho de sitio, repítela. Cada mando puede tener la suya.
+    En el recuadro de la prueba ves dónde cree el programa que apuntas.
+ 3. Cierra la prueba (Q) y abre TeknoParrot con TeknoParrotWiimote.exe (no con TeknoParrotUi.exe).
+    Lanza el juego y pulsa un botón del mando para conectarlo.
+
+Si usas LaunchBox u otro lanzador, haz que abra Wiimote\TeknoParrotWiimote.exe en vez de
+TeknoParrotUi.exe, con los mismos parámetros (--profile=..., etc.): se los pasa tal cual.
+
+Botones por defecto
+-------------------
+ B (gatillo)       disparo
+ A                 recarga / botón secundario (granada en House of the Dead 4)
+ +                 Start del jugador
+ -                 moneda
+ Disparar apuntando fuera de la pantalla = recarga (en los juegos que tienen botón de recarga)
+ Agitar el mando (sacudida seca, acelerómetro) = recarga, en esos mismos juegos
+
+Se cambian en TPWiimote.ini, en [Botones] y, por juego, en [Botones.NombreDelPerfil]. A la derecha
+va el nombre del botón tal como sale en la pantalla de controles de TeknoParrot. Los cambios valen
+al arrancar el siguiente juego, sin cerrar TeknoParrot. Test y Service siguen en el teclado, como
+los tengas en TeknoParrot.
+
+Vibración
+---------
+El mando vibra al disparar. Los juegos no le dicen a TeknoParrot cuándo vibra la pistola de la
+máquina, así que la vibración sigue al gatillo (B), no a lo que pase en el juego: por defecto da
+pulsos seguidos mientras lo mantienes apretado (un toque corto = un pulso) y no vibra en los
+disparos fuera de pantalla que valen como recarga. En TPWiimote.ini, sección [Vibracion]:
+
+   modo = rafaga | pulso | no
+   pulso_ms      duración de cada pulso
+   pausa_ms      separación entre pulsos de la ráfaga (0 = vibración continua)
+   disparo_fuera 1 = vibrar también al recargar disparando fuera
+   botones       qué botones del mando vibran: B (lo normal) o, por ejemplo, A, B
+                 (así viene para Luigi's Mansion: A es la aspiradora y B el destello)
+
+Pulsos más cortos y pausas más largas = vibración más floja. Por juego: [Vibracion.NombreDelPerfil].
+Para ajustarla a tu gusto sin abrir un juego: cambia [Vibracion], guarda y pulsa V en TPWiimote.exe.
+
+Juegos que salen en una esquina en una pantalla 4K
+--------------------------------------------------
+Algunos juegos solo dibujan a un tamaño fijo y no tienen opción de resolución (Luigi's Mansion:
+1920x1080). En una pantalla 4K salen en una esquina, ocupando un cuarto, y pueden no atender a los
+controles. La causa es que TeknoParrot los arranca siempre en modo "alta resolución". Con
+
+   [Pantalla.NombreDelPerfil]
+   escalado = windows
+
+en TPWiimote.ini, TPWiimote hace que sea Windows quien estire la imagen del juego hasta llenar la
+pantalla, como si la pantalla fuese de 1920x1080 (con la escala de Windows al 200 % en 4K, que es
+lo habitual). Viene puesto para LuigisMansion. No lo pongas en juegos que ya llenan la pantalla:
+los dejaría a 1080p. En TPWiimote.log se ve, al arrancar el juego, cómo ha quedado su ventana.
+Solo funciona abriendo TeknoParrot con TeknoParrotWiimote.exe.
+
+El ratón sigue funcionando a la vez (si lo mueves mientras juegas, mueve la mira del jugador que
+lo tenga asignado en TeknoParrot).
+
+Si algo no va
+-------------
+Mira Wiimote\TPWiimote.log (se reescribe cada vez que abres TeknoParrot; el de la vez anterior
+queda en TPWiimote.anterior.log). Lo normal es ver:
+
+   TPWiimote cargado en ...TeknoParrotUi.exe
+   TeknoParrotUi.Common ... reconocido; esperando a que arranque un juego
+   Bluetooth: Adaptador listo: pulsa un botón en un mando ya emparejado...
+   Mando xx:xx:... conectado como jugador 1
+   Juego en marcha: perfil "..."
+     Mando 1: puntero -> Player 1 Light Gun; B -> ...; A -> ...
+
+ - No aparece el fichero o no dice "cargado": no se abrió con TeknoParrotWiimote.exe.
+ - "No hay ningún adaptador Bluetooth con driver WinUSB": no está enchufado, o lo tiene abierto
+   Dolphin/Cemu. "TPWiimote.exe adaptadores" lista lo que ve.
+ - "ESTA VERSIÓN DE TEKNOPARROT NO ES COMPATIBLE": TeknoParrot se ha actualizado y
+   ha cambiado por dentro; el añadido se desactiva solo (TeknoParrot funciona normal) y hay que
+   adaptarlo. Hecho y probado con TeknoParrot 2.0.0.205 (diciembre de 2026).
+ - El mando se conecta pero la mira no se mueve: la línea "Mando N: puntero -> ..." dice a qué está
+   asignado; si esa parte falta o sale "Aviso: este perfil no tiene pistolas", el perfil no es de
+   pistola. Si la mira va pero desviada, repite la calibración.
+ - Un botón no hace nada: en el log, "Botones del juego sin asignar a los mandos" lista los nombres
+   que puedes poner en TPWiimote.ini.
+ - Si TeknoParrot se reinicia solo (por ejemplo tras actualizarse), vuelve a abrirlo con
+   TeknoParrotWiimote.exe.
+ - Si cierras TeknoParrot a la fuerza, los mandos pueden quedarse encendidos: apágalos manteniendo
+   pulsado el botón Power.
+
+registro_detallado = 1 en TPWiimote.ini añade más detalle al log.
+
+Ficheros
+--------
+ TeknoParrotWiimote.exe    abre TeknoParrot con el añadido activado
+ TPWiimote.Hook.dll        el añadido (se carga dentro de TeknoParrotUi.exe)
+ TPWiimote.exe / .dll      prueba, emparejamiento y calibración (necesita .NET 8 o posterior)
+ TPWiimote.ini             configuración (se crea sola)
+ emparejamientos-*.bin     claves de los mandos emparejados (cifradas para tu usuario de Windows)
+ TPWiimote.log             registro de la última sesión
+
+Autor: LuismaSP89. Código fuente, versiones nuevas e instrucciones para modificarlo:
+https://github.com/LuismaSP89/TeknoParrot-Wiimote (licencia MPL-2.0).

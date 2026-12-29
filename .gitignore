@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+.pruebas/
+*.log
+*.zip
+emparejamientos-*.bin
+TPWiimote.ini
+.vs/
+*.user

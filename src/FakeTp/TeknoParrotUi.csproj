@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Proceso de pega llamado TeknoParrotUi.exe: comprueba la cadena lanzador -> DOTNET_STARTUP_HOOKS -> enganche
+       contra la TeknoParrotUi.Common.dll real, sin abrir TeknoParrot ni ningún juego. Solo para pruebas. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>TeknoParrotUi</AssemblyName>
+    <RootNamespace>TPWiimote.Tests</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Tests\TpHarness.cs" />
+  </ItemGroup>
+</Project>
