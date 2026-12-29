@@ -229,7 +229,8 @@ public sealed class TpBridge
         var signals = _signals;
         if (signals == null || signals.Attached || now < _nextAttach) return;
         _nextAttach = now + (now - _sessionStart < 120000 ? 1000u : 5000u);
-        if (!_signalMissingSaid && now - _sessionStart > 45000)
+        // (si ya se leyó de él y ahora no está, es que el juego se ha cerrado: no es noticia)
+        if (!_signalMissingSaid && !signals.EverAttached && now - _sessionStart > 45000)
         {
             _signalMissingSaid = true;
             Log.Info("  Vibración: no aparece el proceso " + signals.ProcessName + ".exe del juego; mientras tanto, " + _rumble);

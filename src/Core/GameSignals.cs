@@ -197,6 +197,8 @@ disparo2 = cambia 300987370 & 30
     public bool FromUserIni { get; private set; }
 
     public bool Attached => Volatile.Read(ref _memory) != null;
+    /// <summary>¿Se llegó a leer del juego en algún momento de la sesión?</summary>
+    public bool EverAttached => _everAttached;
     /// <summary>Avisos recibidos del juego desde que empezó la sesión (0 = todavía no ha dado señal).</summary>
     public long Total => Interlocked.Read(ref _total);
     public bool Motor(int player) => player >= 0 && player < Players && _motor[player];
