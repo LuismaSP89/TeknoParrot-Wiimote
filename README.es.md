@@ -79,9 +79,9 @@ El manual completo está en [LEEME.txt](LEEME.txt).
 Probados por el autor con mandos reales: The House of the Dead 4, House of the Dead Scarlet Dawn,
 Dark Escape 4D, Deadstorm Pirates, Sailor Zombie, Luigi's Mansion Arcade, Time Crisis 3, 4 y 5,
 Razing Storm, Too Spicy, Terminator Salvation, Jurassic Park, Haunted Museum I y II, Castlevania:
-The Arcade, Lethal Enforcers 3 y Point Blank X. También viene una asignación para Silent Hill: The
-Arcade. Los demás juegos de pistola con RawInput deberían funcionar con las reglas generales; el
-registro lista los nombres de los botones del juego para poder asignarlos.
+The Arcade, Lethal Enforcers 3, Point Blank X y Silent Hill: The Arcade. Los demás juegos de
+pistola con RawInput deberían funcionar con las reglas generales; el registro lista los nombres de
+los botones del juego para poder asignarlos.
 
 Algunos necesitan un ajuste propio (dispensador de tiques de Point Blank X, calibración de la
 pistola en el menú de servicio de Time Crisis 3...): está en [LEEME.txt](LEEME.txt).

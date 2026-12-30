@@ -90,9 +90,9 @@ every option. Changes apply when the next game starts.
 Tested by the author with real hardware: The House of the Dead 4, House of the Dead Scarlet Dawn,
 Dark Escape 4D, Deadstorm Pirates, Sailor Zombie, Luigi's Mansion Arcade, Time Crisis 3, 4 and 5,
 Razing Storm, Too Spicy, Terminator Salvation, Jurassic Park, Haunted Museum I and II,
-Castlevania: The Arcade, Lethal Enforcers 3 and Point Blank X. A mapping is also included for
-Silent Hill: The Arcade. Other RawInput gun games should work with the generic rules; the log
-lists the game's button names so you can map them.
+Castlevania: The Arcade, Lethal Enforcers 3, Point Blank X and Silent Hill: The Arcade. Other
+RawInput gun games should work with the generic rules; the log lists the game's button names so
+you can map them.
 
 Some of them need a tweak of their own (Point Blank X's ticket dispenser, the gun calibration in
 Time Crisis 3's service menu...): see the manual, `LEEME.txt` (in Spanish).
