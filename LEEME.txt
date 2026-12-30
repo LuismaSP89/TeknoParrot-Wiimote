@@ -61,8 +61,17 @@ Hay dos formas de vibrar, y TPWiimote elige sola:
       Deadstorm Pirates                la vibración del arma de la máquina (cada bala)
       Sailor Zombie, Dark Escape 4D    la vibración del arma (cada bala), y en los sustos: cuando
                                        en la máquina vibraría la butaca o saldría el aire
-   En los tres juegos de RPCS3 (Deadstorm Pirates, Sailor Zombie y Dark Escape 4D) el mando no vibra
-   al recibir un golpe: la máquina original tampoco lo hacía y no se sabe dónde guardan la vida.
+      Time Crisis 4                    cada bala que gastas y cada vida que pierdes
+      Razing Storm                     la vibración del arma de la máquina (cada bala)
+      Time Crisis 3                    cada bala que gastas y cada vida que pierdes
+      Time Crisis 5                    la vibración del arma (cada bala) y cada vida que pierdes
+      Too Spicy                        el retroceso del arma de la máquina y cada golpe
+      Terminator Salvation             cada bala que gastas y cada golpe
+      Haunted Museum I y II            el motor (y el retroceso) del arma de la máquina y cada golpe
+      Castlevania: The Arcade          cada golpe y cada arma secundaria; el látigo, por botón
+      Lethal Enforcers 3               cada golpe; el gatillo, por botón
+   En los juegos de RPCS3 (Deadstorm Pirates, Sailor Zombie, Dark Escape 4D y Razing Storm) el mando
+   no vibra al recibir un golpe: la máquina original tampoco lo hacía y no se sabe dónde guardan la vida.
    Vale para la versión del juego para la que se hizo cada ficha; con otra, o si la señal no
    aparece, se queda la vibración por botón. El mando vibra siempre que el juego lo pida, lo
    estés usando o no (también en la demostración del juego, si ahí el juego da la señal).
@@ -84,6 +93,39 @@ En TPWiimote.ini, sección [Vibracion]:
 Pulsos más cortos y pausas más largas = vibración más floja. Por juego: [Vibracion.NombreDelPerfil].
 Para ajustarla a tu gusto sin abrir un juego: cambia [Vibracion], guarda y pulsa V en TPWiimote.exe.
 
+Botones de algunos juegos
+-------------------------
+ - Time Crisis 5: B gatillo, A cambia de arma, izquierda y derecha de la cruceta son los dos pedales.
+ - Too Spicy: B gatillo, izquierda y derecha de la cruceta son los pedales; recarga con A,
+   agitando el mando o disparando fuera de la pantalla.
+ - Terminator Salvation y Jurassic Park: B gatillo, A granada (o botón del arma), + empezar.
+   En Terminator se recarga agitando, disparando fuera de la pantalla o con abajo en la cruceta.
+ - Castlevania: B látigo (botón rojo), A arma secundaria (botón amarillo).
+ - Lethal Enforcers 3: B gatillo, A opción; recarga fuera de la pantalla, agitando o con abajo.
+ - Haunted Museum II: B gatillo, A acción.
+Todo se cambia en las secciones [Botones.NombreDelPerfil] de TPWiimote.ini.
+
+Time Crisis 3 y 4 y los juegos del emulador PCSX2x6
+---------------------------------------------------
+B es el gatillo y A el pedal (cubrirse); la cruceta y Home mueven y aceptan en el menú de servicio.
+La mira la dibuja el propio emulador. Si no sale y la puntería no responde, añade esta línea al
+final de la sección [data] del fichero .acgame del juego (el que eliges como ejecutable):
+
+   jvsmode=lightgun
+
+Sin ella el emulador puede no tratarlo como juego de pistola. Si quieres otra mira, pon tus
+imágenes en cores\pcsx2x6\TeknoParrot\crosshairs\P1.png y P2.png. El mando vibra con cada bala
+que gastas y cada vez que pierdes una vida (el juego no anota el retroceso de la pistola en un sitio
+conocido, así que se deduce de la munición).
+
+Time Crisis 3: los disparos no van donde la mira, o el idioma. La mira la dibuja el emulador, pero
+el juego usa su propia calibración de pistola, y recién instalado la tiene de fábrica. Se ajusta una
+vez en el menú de servicio del juego (tecla Test, T en el teclado): I/O TEST > GUN INITIALIZE, botón
+Service (S en el teclado) y un disparo al centro de cada cruz. En ese mismo menú está el idioma
+(LANGUAGE: inglés, francés, español o alemán), pero solo en las versiones occidentales del juego
+(TST2 y TST3); la japonesa (TST1) no lo tiene. Todo queda guardado en NM00012\sram.bin, junto al
+juego. La vibración vale con las tres versiones.
+
 Juegos que salen en una esquina en una pantalla 4K
 --------------------------------------------------
 Algunos juegos solo dibujan a un tamaño fijo y no tienen opción de resolución (Luigi's Mansion:
@@ -98,6 +140,57 @@ pantalla, como si la pantalla fuese de 1920x1080 (con la escala de Windows al 20
 lo habitual). Viene puesto para LuigisMansion. No lo pongas en juegos que ya llenan la pantalla:
 los dejaría a 1080p. En TPWiimote.log se ve, al arrancar el juego, cómo ha quedado su ventana.
 Solo funciona abriendo TeknoParrot con TeknoParrotWiimote.exe.
+
+El HDR de Windows se desactiva con algunos juegos
+-------------------------------------------------
+Algunos juegos (Jurassic Park, por ejemplo) no dibujan sobre el escritorio: cambian de verdad el
+modo de la pantalla a su resolución. Windows quita el HDR en ese cambio y al volver al escritorio no
+lo repone. TPWiimote apunta si tenías el HDR activado al lanzar el juego y, al terminar, lo vuelve a
+activar si Windows lo ha quitado (lo dice en el registro: "Pantalla: ... se ha vuelto a activar").
+Si no usas HDR no hace nada.
+Dentro de esos juegos no hay HDR y no se puede forzar: si se activa con el juego abierto, Windows
+devuelve la pantalla a la resolución del escritorio y el juego se queda dibujando en una esquina.
+
+El juego se queda minimizado en la barra de tareas al lanzarlo
+--------------------------------------------------------------
+Algún juego tarda tanto en abrir su ventana (Point Blank X, unos veinte segundos) que Windows ya no
+le deja ponerse delante de TeknoParrot y se queda minimizado: no se ve ni suena, y los mandos no
+hacen nada. TPWiimote lo trae al frente él solo a los quince segundos de lanzarlo (lo dice en el
+registro: "Ventana: el juego se había quedado minimizado al arrancar; se ha traído al frente").
+Solo lo hace si lo que tienes delante es TeknoParrot; si has pasado a otro programa, no te lo quita.
+No lances el juego otra vez mientras tanto: la segunda copia encuentra la primera y, en Point Blank
+X, saca un aviso "Oops! The game crashed" que no significa nada (se cierra con Aceptar).
+
+Point Blank X
+-------------
+ - Es una máquina de tiques de premio. El dispensador está apagado en los datos guardados del juego
+   (carpeta TeknoParrot\F y G dentro de la del juego). Si se pierden, al arrancar sale el error 21-1
+   "TICKET DISPENSER DISCONNECTION" con alarma: interruptor Test -> TICKET OPTIONS -> ENABLE TICKET
+   DISPENSER -> OFF.
+ - La mirilla de TeknoParrot solo funciona con el d3d9.dll (DXVK) que hay junto al ejecutable del
+   juego. Sin él, con la mirilla activada el juego no llega a arrancar.
+ - Idioma y logotipo: los primeros de las listas de PBX100-2-NA-MPR0-A63_Data\Setting.ini.
+
+Haunted Museum I y II
+---------------------
+ - Resolución: estos juegos colocan marcadores y textos para una imagen de 1280x720. Si en
+   TeknoParrot les pones más, el 3D gana nitidez pero marcadores y textos salen más pequeños y
+   descolocados; no hay ajuste que lo evite (repartir los tamaños en su fichero de configuración
+   deja la interfaz en un recuadro en la esquina). Lo que se ve bien es 1280x720.
+ - La mirilla no coincide con los disparos: el juego aplica la calibración de pistola de fábrica de
+   la máquina. Se arregla una vez, calibrando en el menú de servicio del juego (tecla T): entra en
+   la calibración de pistolas, pulsa + en el mando del jugador y dispara a cada diana que vaya
+   saliendo poniendo encima la mirilla de TeknoParrot. Queda guardado.
+ - "SOUND ERROR" al arrancar, o el juego en japonés y a 1024x768: la carpeta "data" del juego tiene
+   marcado en Windows el atributo "no indizar el contenido" (lo heredan las carpetas nuevas en un
+   disco con la indización desactivada) y el juego, al verlo, no la reconoce como carpeta. Se
+   quita en Propiedades de la carpeta data > Opciones avanzadas > "Permitir que los archivos de
+   esta carpeta tengan el contenido indizado", aplicándolo solo a la carpeta.
+ - "MOVIE READ_ERROR" y el juego se cierra al poco de arrancar (Haunted Museum II): sus películas
+   están en un formato de vídeo, Indeo 5, que Windows ya no trae. El juego lleva su propio códec
+   (ir50_32.dll, junto al ejecutable) y TPWiimote lo apunta en Windows para tu usuario al lanzar
+   el juego. No hay que hacer nada, ni la primera vez ni en un PC nuevo; el registro lo dice una
+   vez ("Vídeo: ..."). Solo hace falta que ir50_32.dll siga en la carpeta del juego.
 
 El ratón sigue funcionando a la vez (si lo mueves mientras juegas, mueve la mira del jugador que
 lo tenga asignado en TeknoParrot).

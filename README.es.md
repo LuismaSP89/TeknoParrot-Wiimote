@@ -31,12 +31,19 @@ ratón.
 - Vibración marcada por el propio juego donde se conoce su señal: se lee (solo lectura) de la memoria
   del juego, y el mando vibra cuando vibraría el arma de la máquina, y también cuando vibraría su
   butaca o saldría su chorro de aire. De momento Luigi's Mansion Arcade, The House of the Dead:
-  Scarlet Dawn, Deadstorm Pirates, Sailor Zombie y Dark Escape 4D; se pueden añadir más juegos con
-  unas líneas en el ini.
+  Scarlet Dawn, Deadstorm Pirates, Sailor Zombie, Dark Escape 4D, Time Crisis 3, 4 y 5, Razing Storm,
+  Too Spicy, Terminator Salvation, Haunted Museum I y II, Castlevania: The Arcade y Lethal
+  Enforcers 3; se pueden añadir más juegos con unas líneas en el ini. Una ficha puede llevar varias
+  versiones del mismo juego (Time Crisis 3: Japón, exportación y Estados Unidos).
 - La cruceta sirve, por ejemplo, de timón en Deadstorm Pirates.
 - Arreglo para juegos de resolución fija en pantallas 4K: Luigi's Mansion Arcade sale en una
   esquina a un cuarto de pantalla y no atiende a los controles. TPWiimote hace que Windows lo escale
   a pantalla completa de forma automática, sin claves de registro ni ficheros .bat.
+- Si el juego se queda minimizado o detrás de TeknoParrot al arrancar (y entonces TeknoParrot no
+  acepta ni la mira ni los botones), lo trae al frente.
+- Repone el HDR de Windows al salir de los juegos que cambian el modo de pantalla y lo dejan apagado.
+- Haunted Museum II se cierra con "MOVIE READ_ERROR" si falta el códec de vídeo Indeo 5: lo apunta
+  para tu usuario al lanzar el juego, sin instalar nada.
 - Aprovecha, en solo lectura, los mandos ya emparejados en Cemu y Dolphin con el mismo adaptador.
 
 ## Qué hace falta
@@ -70,9 +77,18 @@ El manual completo está en [LEEME.txt](LEEME.txt).
 ## Juegos probados
 
 Probados por el autor con mandos reales: The House of the Dead 4, House of the Dead Scarlet Dawn,
-Dark Escape 4D, Deadstorm Pirates y Luigi's Mansion Arcade. También vienen asignaciones para Sailor
-Zombie y Silent Hill: The Arcade. Los demás juegos de pistola con RawInput deberían funcionar con las
-reglas generales; el registro lista los nombres de los botones del juego para poder asignarlos.
+Dark Escape 4D, Deadstorm Pirates, Sailor Zombie, Luigi's Mansion Arcade, Time Crisis 3, 4 y 5,
+Razing Storm, Too Spicy, Terminator Salvation, Jurassic Park, Haunted Museum I y II, Castlevania:
+The Arcade, Lethal Enforcers 3 y Point Blank X. También viene una asignación para Silent Hill: The
+Arcade. Los demás juegos de pistola con RawInput deberían funcionar con las reglas generales; el
+registro lista los nombres de los botones del juego para poder asignarlos.
+
+Algunos necesitan un ajuste propio (dispensador de tiques de Point Blank X, calibración de la
+pistola en el menú de servicio de Time Crisis 3...): está en [LEEME.txt](LEEME.txt).
+
+Time Crisis 4 (y los demás juegos de pistola del emulador PCSX2x6 de TeknoParrot): si no sale la
+mira ni responde la puntería, añade `jvsmode=lightgun` a la sección `[data]` del fichero `.acgame`
+del juego. Sin esa línea el emulador puede no tratarlo como juego de pistola.
 
 ## Limitaciones
 
@@ -98,7 +114,8 @@ La parte Bluetooth es un port a C# del passthrough Bluetooth de mandos de Wii de
 
 Las posiciones de memoria de las señales de vibración de los juegos las averiguó argonlefou para
 [DemulShooter](https://github.com/argonlefou/DemulShooter) y
-[U-Shoot](https://github.com/argonlefou/U-Shoot); aquí no se usa código de esos proyectos.
+[U-Shoot](https://github.com/argonlefou/U-Shoot); aquí no se usa código de esos proyectos. Localizar
+la memoria de PCSX2x6 por su variable exportada `EEmem` es idea de m33ts4k0z, tomada de U-Shoot.
 
 Licencia [Mozilla Public License 2.0](LICENSE).
 

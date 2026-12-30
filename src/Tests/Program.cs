@@ -45,11 +45,20 @@ internal static class Program
         Log.Open(Path.Combine(work, "pruebas.log"));
         Log.Sink = line => { lock (LogLines) LogLines.Add(line); Console.WriteLine("        | " + line); };
 
+        // Lo que se apunte de códecs va a una clave de prueba, no a la de Windows (también en las sesiones de más abajo)
+        VideoCodecs.Key = @"Software\TPWiimotePruebas\Drivers32-" + Environment.ProcessId;
+        // Y las sesiones de prueba no leen ni tocan el HDR de la pantalla de verdad
+        HdrKeeper.Source = () => new FakeScreens();
+        // ni mueven ventanas de verdad
+        GameFront.Source = () => new FakeDesktop();
         try
         {
             Geometry();
             Files();
             Scaling(work);
+            Codecs(work);
+            Hdr();
+            Front();
             Signals();
             EndToEnd(work, tp);
         }
@@ -57,6 +66,11 @@ internal static class Program
         {
             Console.WriteLine("EXCEPCIÓN: " + ex);
             _failures++;
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(VideoCodecs.Key, false);
+            try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(@"Software\TPWiimotePruebas", false); } catch { }
         }
         Console.WriteLine();
         Console.WriteLine(_failures == 0 ? "TODO BIEN: " + _checks + " comprobaciones" : "FALLOS: " + _failures + " de " + _checks);
@@ -72,6 +86,7 @@ internal static class Program
         public string Name => "juego simulado";
         public ulong Base { get; set; } = 0x140000000;
         public string? Path { get; set; }
+        public int PointerSize { get; set; } = 8;
         public bool Alive { get; set; } = true;
         public bool Disposed;
         public int Reads;
@@ -85,6 +100,40 @@ internal static class Program
         public void Pointer(ulong at, ulong value)
         {
             lock (_bytes) for (int i = 0; i < 8; i++) _bytes[at + (ulong)i] = (byte)(value >> (8 * i));
+        }
+
+        public void Fill(ulong at, params byte[] bytes)
+        {
+            lock (_bytes) for (int i = 0; i < bytes.Length; i++) _bytes[at + (ulong)i] = bytes[i];
+        }
+
+        public void Number(ulong at, uint value) => Fill(at, BitConverter.GetBytes(value));
+
+        /// <summary>Un emulador que exporta EEmem (y dos variables más) como PCSX2x6, con el juego cargado en ee.</summary>
+        public static FakeMemory Emulator(ulong ee)
+        {
+            var m = new FakeMemory();
+            ulong b = m.Base;
+            m.Fill(b, new byte[0x400]);
+            m.Number(b + 0x3C, 0x80);
+            m.Fill(b + 0x80, (byte)'P', (byte)'E', 0, 0);
+            m.Fill(b + 0x80 + 24, 0x0B, 0x02);
+            m.Number(b + 0x80 + 0x88, 0x1000);
+            m.Fill(b + 0x1000, new byte[40]);
+            m.Number(b + 0x1000 + 24, 3); m.Number(b + 0x1000 + 28, 0x1100); m.Number(b + 0x1000 + 32, 0x1200); m.Number(b + 0x1000 + 36, 0x1300);
+            m.Number(b + 0x1200, 0x1400); m.Number(b + 0x1204, 0x1410); m.Number(b + 0x1208, 0x1420);
+            m.Fill(b + 0x1300, 1, 0, 2, 0, 0, 0);   // EEmemoria -> 5008, EEmem -> 5000, VUmem -> 5010
+            m.Number(b + 0x1100, 0x5010); m.Number(b + 0x1104, 0x5008); m.Number(b + 0x1108, 0x5000);
+            m.Fill(b + 0x1400, System.Text.Encoding.ASCII.GetBytes("EEmemoria"));
+            m.Fill(b + 0x1409, 0);
+            m.Fill(b + 0x1410, System.Text.Encoding.ASCII.GetBytes("EEmem"));
+            m.Fill(b + 0x1415, 0);
+            m.Fill(b + 0x1420, System.Text.Encoding.ASCII.GetBytes("VUmem"));
+            m.Fill(b + 0x1425, 0);
+            m.Pointer(b + 0x5000, ee);           // EEmem
+            m.Pointer(b + 0x5008, 0x7EE000000000);
+            m.Pointer(b + 0x5010, 0x7DD000000000);
+            return m;
         }
 
         public bool Read(ulong address, Span<byte> buffer)
@@ -127,10 +176,11 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("== Señal de vibración del juego (lectura de memoria simulada) ==");
         var empty = new Ini();
-        var known = new[] { "LuigisMansion", "HOTDSD", "DSPS", "AKB48", "DarkEscape4D" };
+        var known = new[] { "LuigisMansion", "HOTDSD", "DSPS", "AKB48", "DarkEscape4D", "timecrs4", "RazingStorm", "timecrs3", "TC5", "2SpicyElf2",
+                            "Terminator", "HauntedMuseum", "HauntedMuseumII", "Castlevania", "LethalEnforcers3" };
         var loaded = known.Select(k => GameSignals.FromIni(empty, k)).ToList();
         Check(loaded.All(g => g != null && g.Errors.Count == 0 && g.Count >= 2 && g.ProcessName.Length != 0 && !g.FromUserIni),
-            "las cinco fichas incluidas se entienden sin errores (" + string.Join(", ", loaded.Select(g => g == null ? "?" : g.ProcessName + ":" + g.Count)) + ")");
+            "las quince fichas incluidas se entienden sin errores (" + string.Join(", ", loaded.Select(g => g == null ? "?" : g.ProcessName + ":" + g.Count)) + ")");
         Check(GameSignals.FromIni(empty, "SilentHill") == null, "un juego sin ficha no tiene señal: seguirá vibrando por botón");
 
         ulong t = 200000;
@@ -242,6 +292,213 @@ internal static class Program
         memory[0x300987370] = 0x02; escape.Sample(t += 10);                 // el ventilador del jugador 1
         Check(escape.Hits(0) == 1 && escape.Hits(1) == 0 && escape.HitHeld(0), "Dark Escape: el ventilador de cada jugador también es vibración para su mando");
         escape.Dispose();
+
+        // Time Crisis 4 (PCSX2x6): todo está en la memoria de la consola emulada, que el emulador exporta como EEmem
+        const ulong ee = 0x7FF000000000;
+        var crisis = GameSignals.FromIni(empty, "timecrs4")!;
+        memory = FakeMemory.Emulator(ee);
+        memory.Fill(ee + 0x5ABEC0, System.Text.Encoding.ASCII.GetBytes("TSF100"));
+        memory.Number(ee + 0x5ACB58, 1);                 // demostración
+        memory.Number(ee + 0xA6D9C4, 9); memory.Number(ee + 0xA6D9C8, 200); memory.Number(ee + 0xA6D9CC, 0); memory.Number(ee + 0xA6D9D0, 0);
+        memory.Number(ee + 0xA6D854, 3);
+        crisis.Attach(memory);
+        crisis.Sample(t += 10);
+        memory.Number(ee + 0xA6D9C4, 8); crisis.Sample(t += 10);
+        bool demoQuiet = crisis.Shots(0) == 0;
+        memory.Number(ee + 0x5ACB58, 3); crisis.Sample(t += 10);   // empieza la partida
+        memory.Number(ee + 0xA6D9C4, 7); crisis.Sample(t += 10);   // un tiro de pistola
+        memory.Number(ee + 0xA6D9C4, 9); crisis.Sample(t += 10);   // recarga
+        memory.Number(ee + 0xA6D9C8, 199); crisis.Sample(t += 10); // ametralladora
+        memory.Number(ee + 0xA6D9C8, 198); crisis.Sample(t += 10);
+        int crisisShots = crisis.Shots(0), crisisHits = crisis.Hits(0);
+        memory.Number(ee + 0xA6D854, 2); crisis.Sample(t += 10);   // un golpe
+        int crisisHit = crisis.Hits(0);
+        memory[ee + 0x5ABEC5] = (byte)'1';                         // otra versión del juego: no se lee
+        crisis.Sample(t += 10);
+        memory.Number(ee + 0xA6D9C4, 5); memory.Number(ee + 0xA6D854, 1); crisis.Sample(t += 10);
+        Check(crisis.ProcessLabel == "pcsx2-qtx64-avx2.exe o pcsx2-qtx64.exe" && demoQuiet && crisisShots == 3 && crisisHits == 0 && crisisHit == 1 &&
+              crisis.Shots(0) == 3 && crisis.Hits(0) == 1,
+            "Time Crisis 4: variable EEmem del emulador; un disparo por bala gastada y un golpe por vida perdida, solo en partida y con su versión (" +
+            crisis.Shots(0) + " disparos, " + crisis.Hits(0) + " golpe; " + crisis.Summary() + ")");
+        crisis.Dispose();
+        // Razing Storm (System 357): los dos bits del arma de cada jugador, solo con el juego cargado
+        var razing = GameSignals.FromIni(empty, "RazingStorm")!;
+        memory = new FakeMemory();
+        memory[0x300D043C8] = 0x48;                                   // arma del jugador 1 en reposo, luz encendida
+        razing.Attach(memory);
+        razing.Sample(t += 10);
+        memory[0x300D043C8] = 0x88; razing.Sample(t += 10);           // sin el texto de la placa no cuenta
+        bool razingEarly = razing.Shots(0) == 0;
+        memory.Fill(0x300D044A8, System.Text.Encoding.ASCII.GetBytes("NBGI.;USIO"));
+        razing.Sample(t += 10);
+        memory[0x300D043C8] = 0x48; razing.Sample(t += 10);           // una bala del jugador 1
+        memory[0x300D043C8] = 0x8C; razing.Sample(t += 10);           // otra, y cambia una luz
+        memory[0x300D043C8] = 0x80; razing.Sample(t += 10);           // solo luces: no es un disparo
+        memory[0x300D043C8] = 0x90; razing.Sample(t += 10);           // primera bala del jugador 2
+        memory[0x300D043C8] = 0xA0; razing.Sample(t += 10);
+        Check(razingEarly && razing.Shots(0) == 2 && razing.Shots(1) == 2 && razing.Hits(0) == 0,
+            "Razing Storm: un pulso por bala de cada jugador, las luces no cuentan y nada hasta que el juego ha cargado (" + razing.Summary() + ")");
+        razing.Dispose();
+
+        // Juegos de 32 bits: punteros de 4 bytes. Too Spicy va dentro del cargador de TeknoParrot, en sus direcciones de Linux
+        var spicy = GameSignals.FromIni(empty, "2SpicyElf2")!;
+        memory = new FakeMemory { PointerSize = 4 };
+        memory.Fill(0x82EFC63, 0xB8, 0x30, 0x24);                      // el código de la versión conocida
+        memory.Number(0xA89F944, 0x9000000); memory.Number(0xA89F948, 0xFFFFFFFF); // (lo que sigue al puntero no es puntero)
+        memory.Number(0x867B10C, 0x9100000); memory.Number(0x867B110, 0x12345678);
+        memory.Fill(0x9000000, 0x80, 0);                               // salidas: solo una luz
+        memory.Fill(0x9100000, new byte[0x80]);
+        memory[0x9100027] = 1; memory[0x910002D] = 0;                  // demostración
+        memory[0x9100078] = 5;
+        spicy.Attach(memory);
+        spicy.Sample(t += 10);
+        memory[0x9000000] = 0xC0; spicy.Sample(t += 10);               // retroceso en la demostración: no cuenta
+        memory[0x9000000] = 0x80; spicy.Sample(t += 10);
+        bool spicyDemo = spicy.Shots(0) == 0;
+        memory[0x910002D] = 1; spicy.Sample(t += 10);                  // empieza la partida
+        memory[0x9000000] = 0xC0; spicy.Sample(t += 10);               // un tiro
+        memory[0x9000000] = 0x80; spicy.Sample(t += 10);
+        memory[0x9000000] = 0x40; spicy.Sample(t += 10);               // otro
+        memory[0x9100078] = 4; spicy.Sample(t += 10);                  // un golpe
+        Check(spicy.ProcessName == "BudgieLoader" && spicyDemo && spicy.Shots(0) == 2 && spicy.Hits(0) == 1,
+            "Too Spicy (programa de 32 bits): punteros de 4 bytes; retroceso y golpe solo en partida (" + spicy.Summary() + ")");
+        spicy.Dispose();
+
+        // Terminator Salvation: munición y vida son números de 4 bytes
+        var terminator = GameSignals.FromIni(empty, "Terminator")!;
+        memory = new FakeMemory { PointerSize = 4 };
+        memory.Fill(0x811F6A0, 0x83, 0x2C, 0xB5);
+        memory.Number(0x88CD028, 1);                                   // en partida
+        memory.Number(0x88CC240, 3); memory.Number(0x88CC2BC, 0);      // juega el 1; el 2, no
+        memory.Number(0x88DBF68, 0x12C); memory.Number(0x88DBF7C, 50);
+        memory.Number(0x88CC298, 100); memory.Number(0x88CC314, 100);
+        terminator.Attach(memory);
+        terminator.Sample(t += 10);
+        memory.Number(0x88DBF68, 0x0FF); terminator.Sample(t += 10);   // de 300 a 255 balas: el primer byte sube, el número baja
+        memory.Number(0x88DBF68, 0x12C); terminator.Sample(t += 10);   // recarga
+        memory.Number(0x88DBF7C, 49); terminator.Sample(t += 10);      // el jugador 2 no está jugando
+        int terminatorShots = terminator.Shots(0);
+        memory.Number(0x88CC298, 0xFFFFFFFF); terminator.Sample(t += 10); // la vida pasa a -1: un golpe
+        memory.Number(0x88CD028, 4);                                   // pantalla de título
+        memory.Number(0x88DBF68, 10); terminator.Sample(t += 10);
+        Check(terminatorShots == 1 && terminator.Shots(0) == 1 && terminator.Shots(1) == 0 && terminator.Hits(0) == 1,
+            "Terminator Salvation: números de 4 bytes con signo; solo en partida y del jugador que juega (" + terminator.Summary() + ")");
+        terminator.Dispose();
+
+        // Haunted Museum: el motor del arma y la vida como número con decimales
+        var museum = GameSignals.FromIni(empty, "HauntedMuseum")!;
+        const ulong image = 0x400000;
+        memory = new FakeMemory { Base = image, PointerSize = 4 };
+        memory[image + 0x1E27022] = 0;
+        memory[image + 0x975EB0] = 1; memory[image + 0x975EF4] = 0;
+        memory.Fill(image + 0x975F6C, BitConverter.GetBytes(0.45f)); memory.Fill(image + 0x975F8C, BitConverter.GetBytes(1f));
+        museum.Attach(memory);
+        museum.Sample(t += 10);
+        memory.Fill(image + 0x975F6C, BitConverter.GetBytes(0.55f)); museum.Sample(t += 10);  // recupera vida
+        int museumHealed = museum.Hits(0);
+        memory.Fill(image + 0x975F6C, BitConverter.GetBytes(0.5f)); museum.Sample(t += 10);   // un golpe
+        memory.Fill(image + 0x975F6C, BitConverter.GetBytes(-0.1f)); museum.Sample(t += 10);  // el último
+        memory[image + 0x1E27022] = 0x06; museum.Sample(t += 10);
+        Check(museumHealed == 0 && museum.Hits(0) == 2 && museum.Hits(1) == 0 && museum.Motor(0) && !museum.Motor(1),
+            "Haunted Museum: motor del arma de quien juega y golpe al bajar una vida con decimales (" + museum.Summary() + ")");
+        museum.Dispose();
+
+        // Castlevania: sin partida la vida vale 10000; empezar no es un golpe
+        var whip = GameSignals.FromIni(empty, "Castlevania")!;
+        memory = new FakeMemory { Base = image, PointerSize = 4 };
+        memory.Number(image + 0x326B48, 10000); memory[image + 0x326B58] = 5;
+        memory.Number(image + 0x326D08, 10000); memory[image + 0x326D18] = 5;
+        whip.Attach(memory);
+        whip.Sample(t += 10);
+        memory.Number(image + 0x326B48, 300); whip.Sample(t += 10);      // empieza la partida
+        bool whipStart = whip.Hits(0) == 0;
+        memory.Number(image + 0x326B48, 250); whip.Sample(t += 10);      // un golpe (de 12C a FA: el primer byte sube)
+        memory[image + 0x326B58] = 4; whip.Sample(t += 10);              // un arma secundaria
+        memory[image + 0x326D18] = 4; whip.Sample(t += 10);              // el jugador 2 no juega
+        Check(whipStart && whip.Hits(0) == 1 && whip.Shots(0) == 1 && whip.Shots(1) == 0 &&
+              RumbleRules.FromIni(Ini.Parse(Config.DefaultText), "Castlevania", 0).Source == RumbleRules.Origin.Both,
+            "Castlevania: condición \"distinto de\"; golpes y armas secundarias del juego, y el látigo por botón (" + whip.Summary() + ")");
+        whip.Dispose();
+
+        // Lethal Enforcers 3: la vida está detrás de un puntero de 4 bytes
+        var enforcers = GameSignals.FromIni(empty, "LethalEnforcers3")!;
+        memory = new FakeMemory { Base = image, PointerSize = 4 };
+        memory[image + 0x294234] = 17; memory[image + 0x2945D0] = 1; memory[image + 0x2945D4] = 1;
+        memory.Number(image + 0x2945C8, 0x2000000); memory.Number(image + 0x2945CC, 0);
+        memory.Number(0x200006C, 0x200);
+        enforcers.Attach(memory);
+        enforcers.Sample(t += 10);
+        memory.Number(0x200006C, 0x1FF); enforcers.Sample(t += 10);
+        int enforcersHit = enforcers.Hits(0);
+        memory[image + 0x294234] = 3; memory.Number(0x200006C, 0x100); enforcers.Sample(t += 10); // fuera de la partida
+        Check(enforcersHit == 1 && enforcers.Hits(0) == 1 && enforcers.Hits(1) == 0 &&
+              RumbleRules.FromIni(Ini.Parse(Config.DefaultText), "LethalEnforcers3", 0).Source == RumbleRules.Origin.Both,
+            "Lethal Enforcers 3: golpe leído tras un puntero de 4 bytes, solo en partida; el gatillo, por botón (" + enforcers.Summary() + ")");
+        enforcers.Dispose();
+
+        // Time Crisis 3: como el 4, con las direcciones de su versión
+        var crisis3 = GameSignals.FromIni(empty, "timecrs3")!;
+        memory = FakeMemory.Emulator(ee);
+        memory.Fill(ee + 0x348D80, System.Text.Encoding.ASCII.GetBytes("TST-01A"));
+        memory.Number(ee + 0x3776B8, 1);
+        memory.Number(ee + 0x187A534, 9); memory.Number(ee + 0x187A538, 0); memory.Number(ee + 0x187A53C, 0); memory.Number(ee + 0x187A540, 0);
+        memory.Number(ee + 0x187A3C0, 3);
+        crisis3.Attach(memory);
+        crisis3.Sample(t += 10);
+        memory.Number(ee + 0x187A534, 8); crisis3.Sample(t += 10);
+        memory.Number(ee + 0x187A3C0, 2); crisis3.Sample(t += 10);
+        memory[ee + 0x348D85] = (byte)'2';                             // el texto de la versión ya no es el suyo: no se lee
+        memory.Number(ee + 0x187A534, 7); crisis3.Sample(t += 10);
+        Check(crisis3.Shots(0) == 1 && crisis3.Hits(0) == 1 && crisis3.Summary() == "disparo1 1; disparo1(2) 0; disparo1(3) 0; disparo1(4) 0; golpe1 1",
+            "Time Crisis 3: un disparo por bala y un golpe por vida, solo con su versión (" + crisis3.Summary() + ")");
+        crisis3.Dispose();
+
+        // las otras dos versiones del juego (TST2 y TST3) lo guardan en otro sitio: cada una, su sección
+        foreach (var (name, text, state, ammo, life) in new[] { ("TST2", 0x34B630ul, 0x37A138ul, 0x187D034ul, 0x187CEC0ul), ("TST3", 0x34AB90ul, 0x3795B8ul, 0x187C434ul, 0x187C2C0ul) })
+        {
+            var other3 = GameSignals.FromIni(empty, "timecrs3")!;
+            memory = FakeMemory.Emulator(ee);
+            memory.Fill(ee + text, System.Text.Encoding.ASCII.GetBytes("TST-0" + name[3] + "A"));
+            memory.Number(ee + state, 1);
+            memory.Number(ee + ammo + 4, 30); memory.Number(ee + life, 4);
+            memory.Number(ee + 0x187A534, 9);                          // donde la TST1 guarda la munición: aquí es otra cosa
+            other3.Attach(memory);
+            other3.Sample(t += 10);
+            memory.Number(ee + ammo + 4, 29); other3.Sample(t += 10);
+            memory.Number(ee + life, 3); memory.Number(ee + 0x187A534, 8); other3.Sample(t += 10);
+            memory.Number(ee + state, 0); memory.Number(ee + ammo + 4, 28); other3.Sample(t += 10);   // fuera de partida
+            Check(other3.Errors.Count == 0 && other3.Shots(0) == 1 && other3.Hits(0) == 1 && other3.Summary() == name + " disparo1 0; " + name + " disparo1(2) 1; " + name + " disparo1(3) 0; " + name + " disparo1(4) 0; " + name + " golpe1 1",
+                "Time Crisis 3 " + name + ": se lee de su sitio y no del de las otras versiones (" + other3.Summary() + ")");
+            other3.Dispose();
+        }
+        var versions = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\njugando = 100000 = 1\nmotor1 = 100001\n[Memoria.X.B]\nproceso = otro\njugando = 100000 = 2\nmotor1 = 100002\ncosa = 1\n[Memoria.XY]\nproceso = y\nmotor1 = 100003"), "X")!;
+        memory = new FakeMemory();
+        memory[0x100000] = 2; memory[0x100001] = 1; memory[0x100002] = 1; memory[0x100003] = 1;
+        versions.Attach(memory);
+        versions.Sample(t += 10);
+        bool second = versions.Motor(0);
+        memory[0x100002] = 0; versions.Sample(t += 10);
+        Check(versions.ProcessName == "x" && versions.Count == 2 && second && !versions.Motor(0) && versions.Errors.Count == 1 && versions.Errors[0].Contains("B cosa"),
+            "una ficha con versiones: cada una con su \"jugando\"; el proceso es el de la principal y otro perfil de nombre parecido no se mezcla");
+        versions.Dispose();
+
+        var sized = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\nmotor1 = 100000:3\nmotor2 = 100000:2 & 100\njugando2 = 100010:2 != FFFF"), "X")!;
+        memory = new FakeMemory();
+        memory.Fill(0x100000, 0x00, 0x01); memory.Fill(0x100010, 0xFF, 0xFE);
+        sized.Attach(memory);
+        sized.Sample(t += 10);
+        Check(sized.Errors.Count == 1 && sized.Motor(1), "tamaños de lectura: 1, 2 o 4 bytes; otro se avisa (" + string.Join("; ", sized.Errors) + ")");
+        sized.Dispose();
+        var lost = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\nmotor1 = [base.NoEsta]+10\nmotor2 = 100002\njugando2 = 100000 & 0F = 3\nmotor3 = 100002\njugando3 = 100000 & 0F = 2, 100001"), "X")!;
+        memory = FakeMemory.Emulator(ee);
+        memory[0x100000] = 0xF2; memory[0x100001] = 1; memory[0x100002] = 1; memory[ee + 0x10] = 1;
+        lost.Attach(memory);
+        lost.Sample(t += 10);
+        int lostReads = memory.Reads;
+        lost.Sample(t += 10);
+        Check(lost.Errors.Count == 0 && !lost.Motor(0) && !lost.Motor(1) && lost.Motor(2) && memory.Reads - lostReads <= 4,
+            "una variable que el ejecutable no exporta no da señal y no se vuelve a buscar; jugando admite máscara, valor y varias condiciones");
+        lost.Dispose();
         var sloppy = GameSignals.FromIni(Ini.Parse("[Memoria.X]\nproceso = x\ngolpe1 = 100000, zz"), "X")!;
         Check(sloppy.Errors.Count == 1 && sloppy.Count == 1, "una señal mal escrita de una lista se avisa y la otra vale (" + sloppy.Errors.Count + " error, " + sloppy.Count + " señal)");
 
@@ -281,6 +538,155 @@ internal static class Program
         Check(self != null && self.Alive && self.Base != 0 && self.Read(self.Base, header) && header[0] == (byte)'M' && header[1] == (byte)'Z' &&
               !self.Read(0x10, header), "lectura real de la memoria de un proceso (el de las pruebas): cabecera del ejecutable en \"base\"");
         Check(ProcessMemory.Find("no-existe-este-proceso-" + Environment.ProcessId) == null, "un proceso que no existe no se encuentra");
+    }
+
+    /// <summary>Pantallas de mentira: lo que tienen puesto y cuántas veces se les ha activado el HDR.</summary>
+    private sealed class FakeScreens : HdrKeeper.IScreens
+    {
+        public readonly List<HdrKeeper.Screen> Now = new();
+        public int Enabled;
+        public List<HdrKeeper.Screen> Read() { lock (Now) return Now.ToList(); }
+        public bool Enable(HdrKeeper.Screen screen)
+        {
+            lock (Now)
+            {
+                int at = Now.FindIndex(s => s.Adapter == screen.Adapter && s.Target == screen.Target);
+                if (at < 0 || !Now[at].Supported) return false;
+                Now[at] = Now[at] with { Enabled = true };
+                ++Enabled;
+                return true;
+            }
+        }
+        public void Set(int at, bool supported, bool enabled) { lock (Now) Now[at] = Now[at] with { Supported = supported, Enabled = enabled }; }
+    }
+
+    /// <summary>Escritorio de mentira: qué ventana está delante, de quién es cada una y qué se le ha hecho a la del juego.</summary>
+    private sealed class FakeDesktop : GameFront.IDesktop
+    {
+        public nint Front, Game;
+        public bool Iconic, Allow = true;
+        public int Restored, Activated;
+        public readonly Dictionary<nint, uint> Owner = new();
+        public nint Foreground() => Front;
+        public uint ProcessOf(nint window) => Owner.TryGetValue(window, out uint pid) ? pid : 0;
+        public int AskedPid;
+        public nint GameWindow(int pid, string? exe) { AskedPid = pid; return Game; }
+        public string Describe(nint window) => "programa" + window;
+        public bool Minimized(nint window) => Iconic;
+        public void Restore(nint window) { ++Restored; Iconic = false; }
+        public bool Activate(nint window) { ++Activated; if (Allow) Front = window; return Allow; }
+    }
+
+    /// <summary>El juego que se queda minimizado detrás de TeknoParrot al arrancar, con un escritorio de mentira.</summary>
+    private static void Front()
+    {
+        Console.WriteLine();
+        Console.WriteLine("JUEGO QUE SE QUEDA DETRÁS AL ARRANCAR (escritorio simulado)");
+        const uint tp = 100, other = 200;
+        var desk = new FakeDesktop { Front = 1 };
+        desk.Owner[1] = tp; desk.Owner[2] = other; desk.Owner[9] = 300;
+        var front = new GameFront(desk, tp);
+        front.Begin();
+        Check(front.Bring(0, @"C:\juegos\juego.exe") == null && desk.Activated == 0 && !front.Done, "mientras el juego no tiene ventana, se espera");
+        desk.Game = 9; desk.Iconic = true;
+        Check(front.Bring(0, @"C:\juegos\disco.iso") == null && front.Bring(0, null) == null && desk.Activated == 0, "si el perfil no lanza un .exe, no se busca nada");
+        desk.Front = 2;
+        Check(front.Bring(0, @"C:\juegos\juego.exe") == null && desk.Activated == 0 && !front.Done, "con otro programa delante no se le quita el sitio");
+        desk.Front = 1;
+        var said = front.Bring(0, @"C:\juegos\juego.exe");
+        Check(said != null && said.Contains("minimizado") && desk.Restored == 1 && desk.Activated == 1 && desk.Front == 9, "con TeknoParrot delante y el juego minimizado, se restaura y se trae al frente");
+        desk.Front = 1;
+        Check(front.Bring(0, @"C:\juegos\juego.exe") == null && desk.Activated == 1, "solo una vez por partida");
+        front.Begin();
+        desk.Front = 9;
+        Check(front.Bring(0, @"C:\juegos\juego.exe") == null && desk.Activated == 1 && front.Done, "si ya está delante, no se toca");
+        front.Begin();
+        desk.Front = 1; desk.Iconic = false; desk.Allow = false;
+        said = front.Bring(0, @"C:\juegos\juego.exe");
+        Check(said != null && said.Contains("no ha dejado") && desk.Restored == 1, "si Windows no deja, se dice en el registro");
+        front.Begin();
+        desk.Allow = true; desk.Front = 1;
+        said = front.Bring(4056, @"C:\juegos\juego");   // juego que arranca con un cargador: no hay .exe, pero sí proceso
+        Check(said != null && desk.AskedPid == 4056 && desk.Front == 9, "un juego lanzado con cargador se busca por el proceso que lanzó TeknoParrot");
+        desk.Front = 1;
+        Check(front.InFront(300)!.Contains("el propio TeknoParrot"), "el aviso dice que delante está TeknoParrot");
+        desk.Front = 9;
+        Check(front.InFront(300)!.Contains("es del juego"), "o que la ventana es del juego y TeknoParrot no la reconoce");
+        desk.Front = 2;
+        Check(front.InFront(300) == "programa2" && new GameFront(new FakeDesktop(), tp).InFront(0) == "ninguna ventana", "o qué otro programa hay");
+    }
+
+    /// <summary>El HDR que Windows quita cuando un juego cambia el modo de la pantalla, con pantallas de mentira.</summary>
+    private static void Hdr()
+    {
+        Console.WriteLine();
+        Console.WriteLine("HDR AL SALIR DEL JUEGO (pantallas simuladas)");
+        var screens = new FakeScreens();
+        screens.Now.Add(new HdrKeeper.Screen(1, 10, true, true));    // con HDR
+        screens.Now.Add(new HdrKeeper.Screen(1, 11, true, false));   // lo admite, pero el usuario no lo usa
+        var keeper = new HdrKeeper(screens);
+        keeper.Begin();
+        Check(keeper.Restore() == 0 && screens.Enabled == 0, "si nadie lo ha quitado, no se toca nada");
+        screens.Set(0, false, false);   // el juego pone un modo que no admite HDR
+        Check(keeper.Restore() == 0 && screens.Enabled == 0, "mientras la pantalla no lo admite, no se intenta");
+        screens.Set(0, true, false);    // de vuelta en el escritorio, Windows lo deja quitado
+        Check(keeper.Restore() == 1 && screens.Read()[0].Enabled, "de vuelta en el escritorio se repone en la pantalla que lo tenía");
+        Check(!screens.Read()[1].Enabled && screens.Enabled == 1, "y no se le pone a la que no lo tenía");
+
+        // Lo mismo, como ocurre de verdad: el juego termina y la pantalla tarda un poco en volver a su modo
+        screens.Set(0, false, false);
+        keeper.Begin();                 // otra partida empieza antes de que nada se haya repuesto... con el HDR quitado
+        Check(keeper.Restore() == 0, "una partida que empieza sin HDR no tiene nada que reponer");
+        screens.Set(0, true, true);
+        keeper.Begin();
+        screens.Set(0, false, false);
+        keeper.End(watchMs: 3000, stepMs: 20);
+        Thread.Sleep(150);
+        Check(screens.Enabled == 1, "al terminar el juego espera a que la pantalla vuelva");
+        screens.Set(0, true, false);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!screens.Read()[0].Enabled && clock.ElapsedMilliseconds < 2000) Thread.Sleep(5);
+        Check(screens.Read()[0].Enabled && Logged("se ha vuelto a activar"), "y entonces lo repone solo y lo dice en el registro");
+
+        // Si el usuario lanza otro juego antes de que se haya repuesto, lo pendiente no se olvida
+        screens.Set(0, true, true);
+        keeper.Begin();
+        screens.Set(0, false, false);
+        keeper.End(watchMs: 3000, stepMs: 20);
+        Thread.Sleep(60);
+        keeper.Begin();                 // segundo juego, con el HDR todavía quitado
+        screens.Set(0, true, false);
+        Thread.Sleep(100);
+        Check(!screens.Read()[0].Enabled, "con otro juego en marcha no se toca la pantalla");
+        keeper.End(watchMs: 3000, stepMs: 20);
+        clock.Restart();
+        while (!screens.Read()[0].Enabled && clock.ElapsedMilliseconds < 2000) Thread.Sleep(5);
+        Check(screens.Read()[0].Enabled, "y al terminar ese se repone el HDR que había antes del primero");
+
+        var real = HdrKeeper.ReadSystem();
+        Console.WriteLine("      Windows, ahora: " + (real.Count == 0 ? "ninguna pantalla" : string.Join("; ", real.Select(s => (s.Supported ? "admite HDR" : "sin HDR") + (s.Enabled ? ", activado" : ", desactivado")))));
+        Check(real.Count != 0, "la lectura de verdad de Windows da al menos una pantalla (solo se lee)");
+    }
+
+    /// <summary>El códec de vídeo que traen algunos juegos, contra una clave de registro de prueba.</summary>
+    private static void Codecs(string work)
+    {
+        Console.WriteLine();
+        Console.WriteLine("CÓDEC DE VÍDEO DEL JUEGO (clave de registro de prueba)");
+        Check(VideoCodecs.Key != VideoCodecs.DriversPath, "las pruebas no apuntan nada en la clave de Windows");
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(VideoCodecs.Key, false);
+        string Value() { using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(VideoCodecs.Key); return key?.GetValue(VideoCodecs.Value50) as string ?? "(no está)"; }
+        string without = Path.Combine(work, "juego sin códec"), with = Path.Combine(work, "juego con códec");
+        Directory.CreateDirectory(without); Directory.CreateDirectory(with);
+        File.WriteAllBytes(Path.Combine(with, VideoCodecs.File50), new byte[] { 0 });
+        Check(VideoCodecs.Ensure(null) == null && VideoCodecs.Ensure("") == null, "sin ruta de juego no se hace nada");
+        Check(VideoCodecs.Ensure(Path.Combine(without, "game.exe")) == null && Value() == "(no está)", "un juego que no trae el códec no apunta nada");
+        var said = VideoCodecs.Ensure(Path.Combine(with, "game.exe"));
+        Check(said != null && said.StartsWith("Vídeo: ", StringComparison.Ordinal) && Value() == VideoCodecs.File50, "un juego que lo trae lo deja apuntado para el usuario, solo con el nombre del fichero");
+        Check(VideoCodecs.Ensure(Path.Combine(with, "game.exe")) == null && Value() == VideoCodecs.File50, "la segunda vez no hace ni dice nada");
+        using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(VideoCodecs.Key, true)!) key.SetValue(VideoCodecs.Value50, "otro.dll");
+        Check(VideoCodecs.Ensure(Path.Combine(with, "game.exe")) == null && Value() == "otro.dll", "si el usuario ya tiene apuntado otro, se respeta");
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(VideoCodecs.Key, false);
     }
 
     /// <summary>El escalado por Windows de los juegos de tamaño fijo, contra una clave de registro de prueba.</summary>
@@ -580,6 +986,35 @@ internal static class Program
               rules.Resolve(VButton.Minus, 2, names).SequenceEqual(new[] { "Coin 2" }) &&
               rules.Resolve(VButton.OffscreenShot, 1, names).SequenceEqual(new[] { "Player 1 Reload" }) &&
               rules.Resolve(VButton.Home, 1, names).Count == 0, "reglas de botones: alternativas, {n} y ajustes por juego");
+        var crisis = ButtonRules.FromIni(Ini.Parse(Config.DefaultText), "timecrs4");
+        var cabinet = new[] { "Test", "Service", "Coin", "Select Up", "Select Down", "Enter", "Gun Trigger", "Foot Pedal" };
+        Check(crisis.Resolve(VButton.B, 1, cabinet).SequenceEqual(new[] { "Gun Trigger" }) && crisis.Resolve(VButton.A, 1, cabinet).SequenceEqual(new[] { "Foot Pedal" }) &&
+              crisis.Resolve(VButton.Minus, 1, cabinet).SequenceEqual(new[] { "Coin" }) && crisis.Resolve(VButton.Home, 1, cabinet).SequenceEqual(new[] { "Enter" }),
+              "Time Crisis 4: gatillo, pedal, moneda y aceptar con los nombres de su perfil");
+        var storm = ButtonRules.FromIni(Ini.Parse(Config.DefaultText), "RazingStorm");
+        var stormNames = new[] { "Test", "Service", "Coin", "Up Select", "Down Select", "Enter", "Player 1 Trigger", "Player 2 Trigger", "Player 1 Footpedal", "Player 2 Footpedal", "Player 1 Start", "Player 2 Start" };
+        Check(storm.Resolve(VButton.B, 2, stormNames).SequenceEqual(new[] { "Player 2 Trigger" }) && storm.Resolve(VButton.A, 1, stormNames).SequenceEqual(new[] { "Player 1 Footpedal" }) &&
+              storm.Resolve(VButton.Plus, 2, stormNames).SequenceEqual(new[] { "Player 2 Start" }) && storm.Resolve(VButton.Minus, 1, stormNames).SequenceEqual(new[] { "Coin" }) &&
+              storm.Resolve(VButton.Up, 1, stormNames).SequenceEqual(new[] { "Up Select" }),
+              "Razing Storm: gatillo, pedal, start y moneda con los nombres de su perfil");
+        var defaults = Ini.Parse(Config.DefaultText);
+        var five = ButtonRules.FromIni(defaults, "TC5");
+        var fiveNames = new[] { "Coin", "Test", "Service Sw", "Gun Trigger", "Gun Button", "Left Pedal", "Right Pedal", "Up Select Sw", "Down Select Sw", "Enter Sw" };
+        var salvation = ButtonRules.FromIni(defaults, "Terminator");
+        var salvationNames = new[] { "Test", "Service", "Coin", "Start Button P1", "Trigger P1", "Grenades P1", "Reload P1", "Start Button P2", "Trigger P2", "Grenades P2", "Reload P2" };
+        var vania = ButtonRules.FromIni(defaults, "Castlevania");
+        var vaniaNames = new[] { "Coin", "Test", "Service", "Player 1 Start", "Player 1 Whip Red", "Player 1 Whip Yellow", "Player 2 Start", "Player 2 Whip Red", "Player 2 Whip Yellow" };
+        var spicy = ButtonRules.FromIni(defaults, "2SpicyElf2");
+        var spicyNames = new[] { "Test", "Service 1", "Coin 1", "Coin 2", "Player 1 Start", "Pedal Left", "Pedal Right", "Player 1 Gun Trigger", "Reload" };
+        Check(five.Resolve(VButton.B, 1, fiveNames).SequenceEqual(new[] { "Gun Trigger" }) && five.Resolve(VButton.A, 1, fiveNames).SequenceEqual(new[] { "Gun Button" }) &&
+              five.Resolve(VButton.Left, 1, fiveNames).SequenceEqual(new[] { "Left Pedal" }) && five.Resolve(VButton.Right, 1, fiveNames).SequenceEqual(new[] { "Right Pedal" }) &&
+              salvation.Resolve(VButton.B, 2, salvationNames).SequenceEqual(new[] { "Trigger P2" }) && salvation.Resolve(VButton.A, 1, salvationNames).SequenceEqual(new[] { "Grenades P1" }) &&
+              salvation.Resolve(VButton.OffscreenShot, 2, salvationNames).SequenceEqual(new[] { "Reload P2" }) && salvation.Resolve(VButton.Plus, 2, salvationNames).SequenceEqual(new[] { "Start Button P2" }) &&
+              vania.Resolve(VButton.B, 2, vaniaNames).SequenceEqual(new[] { "Player 2 Whip Red" }) && vania.Resolve(VButton.A, 1, vaniaNames).SequenceEqual(new[] { "Player 1 Whip Yellow" }) &&
+              vania.Resolve(VButton.Plus, 1, vaniaNames).SequenceEqual(new[] { "Player 1 Start" }) &&
+              spicy.Resolve(VButton.B, 2, spicyNames).SequenceEqual(new[] { "Player 1 Gun Trigger" }) && spicy.Resolve(VButton.Left, 1, spicyNames).SequenceEqual(new[] { "Pedal Left" }) &&
+              spicy.Resolve(VButton.OffscreenShot, 1, spicyNames).SequenceEqual(new[] { "Reload" }) && spicy.Resolve(VButton.Minus, 1, spicyNames).SequenceEqual(new[] { "Coin 1" }),
+              "Time Crisis 5, Terminator, Castlevania y Too Spicy: gatillo, pedales, recarga y demás con los nombres de sus perfiles");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -744,6 +1179,8 @@ internal static class Program
             int yMin = TpHarness.Get<short>(profile, "yAxisMin"), yMax = TpHarness.Get<short>(profile, "yAxisMax");
             bool simple = TpHarness.Get<bool>(profile, "InvertedMouseAxis") && !TpHarness.Get<bool>(profile, "Use16BitAnalog") && !TpHarness.Get<bool>(profile, "HighResolutionAxis");
             bool swapped = name is "LuigisMansion";
+            // (los Time Crisis y Too Spicy son de un jugador por placa: una sola pistola, y sus botones valen para cualquier mando)
+            bool single = name is "timecrs4" or "timecrs3" or "TC5" or "2SpicyElf2";
 
             // Puntería de los dos jugadores a la vez, en puntos distintos
             Aim(first, 0.25, 0.70); Aim(second, 0.80, 0.10);
@@ -763,7 +1200,8 @@ internal static class Program
                 Check(p1, name + ": la pistola 1 llega a TeknoParrot donde se apunta (X " + a[ix] + "->" + b[ix] + ", Y " + a[iy] + "->" + b[iy] + ")");
                 bool p2 = Math.Abs(a[ix + 4] - (xMin + 0.80 * (xMax - xMin))) <= tolerance && Math.Abs(a[iy + 4] - (yMin + 0.10 * (yMax - yMin))) <= tolerance &&
                           Math.Abs(b[ix + 4] - (xMin + 0.20 * (xMax - xMin))) <= tolerance && Math.Abs(b[iy + 4] - (yMin + 0.90 * (yMax - yMin))) <= tolerance;
-                Check(p2, name + ": la pistola 2, independiente (X " + a[ix + 4] + "->" + b[ix + 4] + ", Y " + a[iy + 4] + "->" + b[iy + 4] + ")");
+                if (single) Check(a[ix + 4] == b[ix + 4] && a[iy + 4] == b[iy + 4], name + ": juego de una sola pistola; el segundo mando no mueve nada");
+                else Check(p2, name + ": la pistola 2, independiente (X " + a[ix + 4] + "->" + b[ix + 4] + ", Y " + a[iy + 4] + "->" + b[iy + 4] + ")");
             }
             else Check(!a.AsSpan(0, 8).SequenceEqual(b.AsSpan(0, 8)), name + ": la puntería cambia los ejes de TeknoParrot");
 
@@ -773,20 +1211,25 @@ internal static class Program
             foreach (var (remote, player) in new[] { (first, 1), (second, 2) })
                 foreach (var (bit, label) in new[] { (WiiButtons.B, "B"), (WiiButtons.A, "A"), (WiiButtons.Plus, "Mas"), (WiiButtons.Minus, "Menos") })
                 {
+                    // (lo que cambia al pulsar y al soltar, no lo que hay pulsado: TeknoParrot guarda al revés algún
+                    // botón, como "Action" de Haunted Museum, y su estado se queda de un perfil para el siguiente)
+                    var before = harness.Pressed();
                     remote.Buttons = (ushort)bit;
                     Thread.Sleep(120);
                     var pressed = harness.Pressed();
-                    pressed.ExceptWith(idle);
+                    pressed.SymmetricExceptWith(before);
                     remote.Buttons = 0;
                     Thread.Sleep(120);
                     var after = harness.Pressed();
-                    string what = pressed.Count == 0 ? "(nada)" : string.Join(" + ", pressed);
+                    after.SymmetricExceptWith(before);
+                    string what = pressed.Count != 0 ? string.Join(" + ", pressed) : after.Count != 0 ? string.Join(" + ", after) + " (al soltar)" : "(nada)";
                     seen["J" + player + " " + label] = what;
-                    if (pressed.Count != 0 && !after.SetEquals(idle)) Check(false, name + ": J" + player + " " + label + " se queda pulsado al soltar");
+                    if (pressed.Count != 0 && after.Count != 0) Check(false, name + ": J" + player + " " + label + " se queda pulsado al soltar");
                 }
             Console.WriteLine("      " + string.Join("   ", seen.Select(e => e.Key + " = " + e.Value)));
             Check(seen["J1 B"] != "(nada)", name + ": el gatillo del mando 1 pulsa algo en TeknoParrot (" + seen["J1 B"] + ")");
-            Check(seen["J2 B"] != "(nada)" && seen["J2 B"] != seen["J1 B"], name + ": el gatillo del mando 2 pulsa otra cosa distinta (" + seen["J2 B"] + ")");
+            if (single) Check(seen["J2 B"] == seen["J1 B"], name + ": juego de una sola pistola; el gatillo de cualquier mando es el suyo (" + seen["J2 B"] + ")");
+            else Check(seen["J2 B"] != "(nada)" && seen["J2 B"] != seen["J1 B"], name + ": el gatillo del mando 2 pulsa otra cosa distinta (" + seen["J2 B"] + ")");
 
             if (firstProfile)
             {

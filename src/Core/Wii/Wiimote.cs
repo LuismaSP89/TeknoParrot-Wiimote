@@ -307,7 +307,8 @@ public sealed class WiimoteManager
         if (gone != null)
             foreach (var w in gone)
             {
-                Log.Info("Mando del jugador " + (w.Seat + 1) + " (" + w.Address + ") desconectado");
+                Log.Info("Mando del jugador " + (w.Seat + 1) + " (" + w.Address + ") desconectado" +
+                         (w.Battery < 0 ? "" : "; última lectura de pilas: " + w.Battery + " %" + (w.BatteryLow ? " (el mando las da por bajas)" : "")));
                 Disconnected?.Invoke(w);
             }
         foreach (var (address, seat) in ready)

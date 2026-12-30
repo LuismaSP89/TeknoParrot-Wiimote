@@ -24,7 +24,7 @@ public sealed class TpBridge
     private bool _resolved, _usable;
     private FieldInfo? _killMe, _gameProfile, _encoderHandler, _window;
     private MethodInfo? _writeGun, _button;
-    private PropertyInfo? _focus;
+    private PropertyInfo? _focus, _gamePid;
     private ulong _nextResolve, _nextPoll;
     // Seguimiento del foco del juego, solo para dejarlo dicho en el registro
     private ulong _sessionStart, _focusSince;
@@ -67,6 +67,13 @@ public sealed class TpBridge
 
     /// <summary>Escalado por Windows de los juegos de tamaño fijo ([Pantalla.Perfil]).</summary>
     public ScalingGuard? Guard;
+    private readonly HdrKeeper _hdr = new();
+    // Traer al frente al juego que se queda detrás de TeknoParrot al arrancar
+    private readonly GameFront _front = new();
+    private string? _gameExe;
+    private bool _everFocus;
+    private ulong _nextFront;
+    private int _fronting;
 
     public string ProfileName => _profileName;
     public bool SessionActive => _listener != null;
@@ -140,6 +147,8 @@ public sealed class TpBridge
             if (_button == null) missing.Add("HandleButtonForTests");
             _focus = type.GetProperty("HasInputFocus", Any); // opcional
             _window = type.GetField("_windowHandle", Any); // opcional
+            // opcional: el proceso que TeknoParrot ha lanzado para el juego
+            _gamePid = common.GetType("TeknoParrotUi.Common.InputListening.GameWindowTracker")?.GetProperty("GameProcessId", Any);
         }
         if (Guard != null)
             Log.Info(Guard.HookLaunch(common)
@@ -186,7 +195,7 @@ public sealed class TpBridge
                 if (killed && target != null) _stale = target;
                 return;
             }
-            if (ReferenceEquals(target, _listener)) { WatchFocus(now); WatchSignals(now); return; }
+            if (ReferenceEquals(target, _listener)) { WatchFocus(now); WatchFront(now); WatchSignals(now); return; }
             if (ReferenceEquals(target, _stale)) return;
             if (_listener != null) EndSession("cambio de juego");
             BeginSession(target, profile);
@@ -212,10 +221,41 @@ public sealed class TpBridge
         if (!focus && _focusLogged == null && now - _sessionStart < 15000) return;
         _focusLogged = focus;
         ++_focusLines;
+        string? inFront = null;
+        if (!focus) try { inFront = _front.InFront(GamePid()); } catch { }
         Log.Info(focus
             ? "  La ventana del juego está en primer plano: mira y botones activos"
-            : "  AVISO: la ventana del juego no está en primer plano; hasta que lo esté, TeknoParrot no acepta ni la mira ni los botones (Alt+Tab o un clic en el juego)");
+            : "  AVISO: la ventana del juego no está en primer plano; hasta que lo esté, TeknoParrot no acepta ni la mira ni los botones (Alt+Tab o un clic en el juego)"
+              + (inFront == null ? "" : ". Delante está: " + inFront));
         if (focus && !_windowSaid) DescribeWindow();
+    }
+
+    /// <summary>
+    /// Un juego que tarda en abrir su ventana puede quedarse minimizado detrás de TeknoParrot (ver GameFront).
+    /// Si a los quince segundos no ha estado delante ni una vez, se le trae; una sola vez por partida.
+    /// La búsqueda de su ventana va en otro hilo: no puede retrasar a los mandos.
+    /// </summary>
+    private int GamePid() { try { return _gamePid?.GetValue(null) is int pid ? pid : 0; } catch { return 0; } }
+
+    private void WatchFront(ulong now)
+    {
+        if (_focus == null || _listener == null || _everFocus || _front.Done) return;
+        if (_focus.GetValue(_listener) is true) { _everFocus = true; return; }
+        ulong running = now - _sessionStart;
+        if (running < 15000 || running > 180000 || now < _nextFront) return;
+        _nextFront = now + 2000;
+        if (Interlocked.CompareExchange(ref _fronting, 1, 0) != 0) return;
+        var exe = _gameExe;
+        var listener = _listener;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                if (ReferenceEquals(_listener, listener) && _front.Bring(GamePid(), exe) is { } said) Log.Info("  " + said);
+            }
+            catch (Exception ex) { Log.Debug("No se pudo traer al frente la ventana del juego: " + ex.Message); }
+            finally { Volatile.Write(ref _fronting, 0); }
+        });
     }
 
     /// <summary>
@@ -231,7 +271,7 @@ public sealed class TpBridge
         if (!_signalMissingSaid && !signals.EverAttached && now - _sessionStart > 45000)
         {
             _signalMissingSaid = true;
-            Log.Info("  Vibración: no aparece el proceso " + signals.ProcessName + ".exe del juego; mientras tanto, " + _rumble);
+            Log.Info("  Vibración: no aparece el proceso " + signals.ProcessLabel + " del juego; mientras tanto, " + _rumble);
         }
         if (Interlocked.CompareExchange(ref _attaching, 1, 0) != 0) return;
         var open = OpenGame;
@@ -328,6 +368,7 @@ public sealed class TpBridge
         var names = byName.Keys.ToList();
         Log.Info("Juego en marcha: perfil \"" + _profileName + "\"");
         _sessionStart = _focusSince = Clock.Ms; _focusNow = false; _focusLogged = null; _focusLines = 0; _windowSaid = false;
+        _everFocus = false; _nextFront = 0; _gameExe = null; _front.Begin();
         for (int s = 0; s < 4; s++)
         {
             var seat = _seats[s];
@@ -357,9 +398,15 @@ public sealed class TpBridge
         if (_seats.All(seat => seat.GunRow == null)) Log.Info("  Aviso: este perfil no tiene pistolas (Player N Light Gun); solo se enviarán botones");
         foreach (var error in signalErrors) Log.Info("  AVISO: [Memoria." + _profileName + "] " + error);
         if (_signals == null) Log.Info("  Vibración: " + _rumble);
-        else Log.Info("  Vibración: la marca el propio juego (se lee de la memoria de " + _signals.ProcessName + ".exe" +
-                      (_signals.FromUserIni ? ", ficha de TPWiimote.ini" : "") + "). Hasta localizarla, o si no da señal: " + _rumble);
+        else Log.Info("  Vibración: la marca el propio juego (se lee de la memoria de " + _signals.ProcessLabel +
+                      (_signals.FromUserIni ? ", ficha de TPWiimote.ini" : "") +
+                      (_rumble.Source == RumbleRules.Origin.Both ? ") y, además, los botones: " : "). Hasta localizarla, o si no da señal: ") + _rumble);
         if (ScalingGuard.Wants(_config.Ini, _profileName)) Log.Info("  Pantalla: se ha pedido que Windows escale este juego hasta llenar la pantalla");
+        var gameExe = profile.GetType().GetProperty("GamePath")?.GetValue(profile) as string;
+        if (string.IsNullOrWhiteSpace(gameExe) || !Path.IsPathRooted(gameExe)) gameExe = Guard?.GamePath(_profileName);
+        _gameExe = gameExe;
+        if (VideoCodecs.Ensure(gameExe) is { } video) Log.Info("  " + video);
+        _hdr.Begin();
         _listener = listener;
     }
 
@@ -377,6 +424,7 @@ public sealed class TpBridge
         _stale = _listener;
         _listener = null;
         Log.Info("Fin de la sesión de juego (" + reason + ")");
+        _hdr.End();
     }
 
     private void ReleaseSeat(int index)
@@ -415,7 +463,9 @@ public sealed class TpBridge
             if (attached) signals!.Sample(now);
             var newly = w.Buttons & ~seat.LastButtons;
             seat.LastButtons = w.Buttons;
-            if (attached && signals!.Total == 0 && (newly & _rumble.Buttons) != 0 && Focus() && ++_signalPresses == QuietPresses)
+            // (con "origen = ambos" los botones ya vibran siempre: no hay nada de lo que avisar)
+            if (attached && signals!.Total == 0 && _rumble.Source != RumbleRules.Origin.Both &&
+                (newly & _rumble.Buttons) != 0 && Focus() && ++_signalPresses == QuietPresses)
                 Log.Info("  AVISO: tras " + QuietPresses + " pulsaciones el juego no ha dado ninguna señal de vibración; se vibra por botón (si empieza a darla, se vuelve a ella)");
             bool live = attached && (signals!.Total != 0 || _signalPresses < QuietPresses);
             bool byButton = _rumble.Mode != RumbleRules.Kind.Off && (!live || _rumble.Source == RumbleRules.Origin.Both);

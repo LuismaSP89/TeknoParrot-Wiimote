@@ -32,12 +32,19 @@ mouse support uses.
 - Game-driven rumble where the game's own signal is known: it is read (read-only) from the game's
   memory, so the remote rumbles when the cabinet gun would, and also when the cabinet's seat
   rumble or air blast would fire. Luigi's Mansion Arcade, The House of the Dead: Scarlet Dawn,
-  Deadstorm Pirates, Sailor Zombie and Dark Escape 4D for now; more games can be added with a few
-  lines in the ini.
+  Deadstorm Pirates, Sailor Zombie, Dark Escape 4D, Time Crisis 3, 4 and 5, Razing Storm, Too Spicy,
+  Terminator Salvation, Haunted Museum I and II, Castlevania: The Arcade and Lethal Enforcers 3 for
+  now; more games can be added with a few lines in the ini. One entry can cover several versions
+  of the same game (Time Crisis 3: Japan, export and US).
 - D-pad usable for things like the ship's wheel in Deadstorm Pirates.
 - Fix for fixed-resolution games on 4K screens: Luigi's Mansion Arcade opens in a corner at a
   quarter of the screen and ignores input on a 4K desktop. TPWiimote makes Windows scale it to
   full screen automatically, with no registry tweaks or batch files.
+- If the game stays minimized or behind TeknoParrot at start-up (TeknoParrot then ignores both the
+  pointer and the buttons), it is brought to the front.
+- Windows HDR is turned back on after games that change the display mode and leave it off.
+- Haunted Museum II quits with "MOVIE READ_ERROR" when the Indeo 5 video codec is missing: it is
+  registered for your user when the game is launched, with nothing to install.
 - Reuses, read-only, the remotes already paired in Cemu and Dolphin on the same adapter.
 
 ## Requirements
@@ -81,9 +88,18 @@ every option. Changes apply when the next game starts.
 ## Tested games
 
 Tested by the author with real hardware: The House of the Dead 4, House of the Dead Scarlet Dawn,
-Dark Escape 4D, Deadstorm Pirates and Luigi's Mansion Arcade. Mappings are also included for Sailor
-Zombie and Silent Hill: The Arcade. Other RawInput gun games should work with the generic rules;
-the log lists the game's button names so you can map them.
+Dark Escape 4D, Deadstorm Pirates, Sailor Zombie, Luigi's Mansion Arcade, Time Crisis 3, 4 and 5,
+Razing Storm, Too Spicy, Terminator Salvation, Jurassic Park, Haunted Museum I and II,
+Castlevania: The Arcade, Lethal Enforcers 3 and Point Blank X. A mapping is also included for
+Silent Hill: The Arcade. Other RawInput gun games should work with the generic rules; the log
+lists the game's button names so you can map them.
+
+Some of them need a tweak of their own (Point Blank X's ticket dispenser, the gun calibration in
+Time Crisis 3's service menu...): see the manual, `LEEME.txt` (in Spanish).
+
+Time Crisis 4 (and the other gun games of TeknoParrot's PCSX2x6 emulator): if there is no crosshair
+and aiming does not respond, add `jvsmode=lightgun` to the `[data]` section of the game's `.acgame`
+file. Without that line the emulator may not treat it as a gun game.
 
 ## Limitations
 
@@ -115,7 +131,8 @@ The Bluetooth host is a C# port of the Wii Remote Bluetooth passthrough in the
 
 The memory locations of the games' rumble signals were found by argonlefou for
 [DemulShooter](https://github.com/argonlefou/DemulShooter) and
-[U-Shoot](https://github.com/argonlefou/U-Shoot); no code from those projects is used here.
+[U-Shoot](https://github.com/argonlefou/U-Shoot); no code from those projects is used here. Finding
+PCSX2x6's emulated memory through its exported `EEmem` variable is m33ts4k0z's idea, taken from U-Shoot.
 
 Licensed under the [Mozilla Public License 2.0](LICENSE).
 

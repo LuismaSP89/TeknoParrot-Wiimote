@@ -302,23 +302,38 @@ pausa_ms = 40
 ; Si la señal del juego no aparece, vibran A (la aspiradora) y B (el destello de la linterna)
 botones = A, B
 
+; Juegos de los que solo se sabe leer el golpe recibido (y poco más): el gatillo vibra por botón y,
+; además, lo que avise el juego
+[Vibracion.Castlevania]
+origen = ambos
+
+[Vibracion.LethalEnforcers3]
+origen = ambos
+
 ; ---------------------------------------------------------------------------------------------
 ; MEMORIA. Dónde anota cada juego la vibración. Las fichas de los juegos conocidos van dentro de
 ; TPWiimote y no hay que escribir nada aquí. Una sección [Memoria.NombreDelPerfil] sirve para añadir
 ; un juego o corregir una ficha sin recompilar (la de aquí manda sobre la incluida):
-;   proceso  = ejecutable del juego, sin .exe
+;   proceso  = ejecutable del juego, sin .exe (si puede ser uno de varios, separados por comas)
 ;   motor1   = dirección        vibra mientras ese byte no sea 0 (el 1 es el jugador; hasta 4)
 ;   disparo1 = dirección        un pulso corto cada vez que el byte pasa de 0 a otro valor
 ;   golpe1   = dirección        lo mismo, con un pulso largo (golpe_ms)
 ;   jugando1 = dirección        las señales de ese jugador solo cuentan si ese byte no es 0
 ;   jugando  = dirección        lo mismo para todos los jugadores a la vez
+;              (detrás puede ir ""& máscara"" y ""= valor"": cuenta solo si vale eso, o ""!= valor"":
+;              solo si no lo vale; varias condiciones separadas por comas tienen que cumplirse todas)
 ;   md5      = MD5 del ejecutable para el que vale la ficha (opcional; varios, separados por comas)
+; Si el juego tiene varias versiones que lo anotan en sitios distintos, cada una de las otras va en una
+; sección [Memoria.NombreDelPerfil.Versión] con su propio ""jugando"" y sus señales.
 ; motorN, disparoN y golpeN admiten varias señales separadas por comas. Un golpe sin ""cambia"", ""baja""
 ; ni ""sube"" vibra seguido mientras su señal siga activa (un segundo como mucho).
 ; Delante de la dirección puede ir ""cambia"" (avisa cuando el valor cambia a otro que no sea 0: bits
 ; que alternan), ""baja"" (avisa cuando disminuye: la vida) o ""sube"" (cuando aumenta: un contador de
 ; disparos); detrás, ""& máscara"". Los números van en hexadecimal, ""base"" es donde está cargado el
-; ejecutable y [x] es el puntero guardado en x. Ejemplo:   disparo1 = sube [base+3087750]+3A0
+; ejecutable, ""base.Nombre"" es la variable que el ejecutable exporta con ese nombre (los emuladores
+; publican así su memoria: base.EEmem en PCSX2x6) y [x] es el puntero guardado en x. En cada
+; dirección se lee un byte; con "":2"" o "":4"" detrás, un número de 2 o de 4 bytes.
+; Ejemplos:   disparo1 = sube [base+3087750]+3A0        golpe1 = baja [base+2945C8]+6C:4
 ; ---------------------------------------------------------------------------------------------
 
 ; ---------------------------------------------------------------------------------------------
@@ -417,5 +432,81 @@ Derecha = Wheel Right
 Arriba = Up Select
 Abajo = Down Select
 Home = Enter
+
+[Botones.timecrs4]
+B = Gun Trigger
+A = Foot Pedal
+Arriba = Select Up
+Abajo = Select Down
+Home = Enter
+
+[Botones.RazingStorm]
+B = Player {n} Trigger
+A = Player {n} Footpedal
+Arriba = Up Select
+Abajo = Down Select
+Home = Enter
+
+[Botones.timecrs3]
+B = Gun Trigger
+A = Foot Pedal
+Arriba = Select Up
+Abajo = Select Down
+Home = Enter
+
+; Los dos pedales, en la cruceta; A cambia de arma
+[Botones.TC5]
+B = Gun Trigger
+A = Gun Button
+Izquierda = Left Pedal
+Derecha = Right Pedal
+Arriba = Up Select Sw
+Abajo = Down Select Sw
+Home = Enter Sw
+
+; Los dos pedales (esconderse a un lado o al otro), en la cruceta
+[Botones.2SpicyElf2]
+B = Player 1 Gun Trigger
+A = Reload
+Izquierda = Pedal Left
+Derecha = Pedal Right
+Mas = Player 1 Start
+Menos = Coin 1
+DisparoFuera = Reload
+Agitar = Reload
+
+; B es el látigo (botón rojo) y A el arma secundaria (botón amarillo)
+[Botones.Castlevania]
+B = Player {n} Whip Red
+A = Player {n} Whip Yellow
+
+[Botones.HauntedMuseumII]
+A = P{n} Action
+
+[Botones.LethalEnforcers3]
+A = Player {n} Option
+Abajo = Player {n} Reload
+
+[Botones.JurassicPark]
+B = Trigger P{n}
+A = Grenades P{n}
+Mas = Start Button P{n}
+Arriba = TestMenu Up
+Abajo = TestMenu Down
+Home = TestMenu OK
+Uno = TestMenu Back
+
+[Botones.Terminator]
+B = Trigger P{n}
+A = Grenades P{n}
+Mas = Start Button P{n}
+Abajo = Reload P{n}
+DisparoFuera = Reload P{n}
+Agitar = Reload P{n}
+
+[Botones.PointBlankX]
+Arriba = Test Menu Up
+Abajo = Test Menu Down
+Home = Enter Switch
 ";
 }

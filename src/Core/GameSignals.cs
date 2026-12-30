@@ -13,6 +13,8 @@ public interface IGameMemory : IDisposable
     ulong Base { get; }
     /// <summary>Ruta del ejecutable, para comprobar que es la versión de la ficha; null si no se sabe.</summary>
     string? Path { get; }
+    /// <summary>Bytes de un puntero del juego: 4 si es un programa de 32 bits, 8 si es de 64.</summary>
+    int PointerSize { get; }
     bool Alive { get; }
     bool Read(ulong address, Span<byte> buffer);
 }
@@ -26,28 +28,40 @@ public sealed class ProcessMemory : IGameMemory
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ReadProcessMemory(nint process, nuint address, ref byte buffer, nuint size, out nuint read);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
     [DllImport("kernel32.dll")] private static extern uint WaitForSingleObject(nint handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool IsWow64Process(nint process, out bool wow64);
 
     private nint _handle;
     public string Name { get; }
     public ulong Base { get; }
     public string? Path { get; }
+    public int PointerSize { get; }
 
-    private ProcessMemory(nint handle, string name, ulong moduleBase, string? path) { _handle = handle; Name = name; Base = moduleBase; Path = path; }
+    private ProcessMemory(nint handle, string name, ulong moduleBase, string? path, int pointerSize)
+    {
+        _handle = handle; Name = name; Base = moduleBase; Path = path; PointerSize = pointerSize;
+    }
 
-    /// <summary>Busca el proceso por el nombre de su ejecutable (con o sin ".exe"); si hay varios, el más reciente.</summary>
+    /// <summary>
+    /// Busca el proceso por el nombre de su ejecutable (con o sin ".exe"; varios nombres posibles, separados
+    /// por comas); si hay varios en marcha, el más reciente.
+    /// </summary>
     public static IGameMemory? Find(string processName)
     {
-        string name = processName.Trim();
-        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
-        if (name.Length == 0) return null;
         Process? best = null;
+        string bestName = "";
         var bestStart = DateTime.MinValue;
-        foreach (var process in Process.GetProcessesByName(name))
+        foreach (var one in processName.Split(','))
         {
-            DateTime start;
-            try { start = process.StartTime; } catch { start = DateTime.MinValue.AddTicks(1); }
-            if (best == null || start > bestStart) { best?.Dispose(); best = process; bestStart = start; }
-            else process.Dispose();
+            string name = one.Trim();
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+            if (name.Length == 0) continue;
+            foreach (var process in Process.GetProcessesByName(name))
+            {
+                DateTime start;
+                try { start = process.StartTime; } catch { start = DateTime.MinValue.AddTicks(1); }
+                if (best == null || start > bestStart) { best?.Dispose(); best = process; bestStart = start; bestName = name; }
+                else process.Dispose();
+            }
         }
         if (best == null) return null;
         using (best)
@@ -59,7 +73,9 @@ public sealed class ProcessMemory : IGameMemory
             if (moduleBase == 0) return null;
             nint handle = OpenProcess(VmRead | QueryLimited | Synchronize, false, best.Id);
             if (handle == 0) return null;
-            return new ProcessMemory(handle, name + ".exe (proceso " + best.Id.ToString(CultureInfo.InvariantCulture) + ")", moduleBase, path);
+            // un programa de 32 bits en Windows de 64 (WOW64) guarda punteros de 4 bytes
+            int pointerSize = !Environment.Is64BitOperatingSystem || (IsWow64Process(handle, out bool wow64) && wow64) ? 4 : 8;
+            return new ProcessMemory(handle, bestName + ".exe (proceso " + best.Id.ToString(CultureInfo.InvariantCulture) + ")", moduleBase, path, pointerSize);
         }
     }
 
@@ -92,19 +108,29 @@ public sealed class GameSignals : IDisposable
 {
     /// <summary>
     /// Fichas incluidas. Formato de cada sección [Memoria.Perfil] (Perfil = ProfileName de TeknoParrot):
-    ///   proceso  = nombre del ejecutable del juego, sin ".exe"
+    ///   proceso  = nombre del ejecutable del juego, sin ".exe" (si puede ser uno de varios, separados por comas)
     ///   md5      = (opcional) MD5 de los ejecutables para los que vale la ficha, separados por comas;
     ///              con otro ejecutable la ficha no se usa (sus direcciones serían otras)
     ///   motorN   = [método] dirección [&amp; máscara]   vibra mientras la señal esté activa
     ///   disparoN = [método] dirección [&amp; máscara]   un pulso corto (pulso_ms) por cada aviso
     ///   golpeN   = [método] dirección [&amp; máscara]   un pulso largo (golpe_ms) por cada aviso: un golpe recibido
     ///              o cualquier otro efecto de la cabina (butaca que vibra, chorro de aire, ventilador)
-    ///   jugandoN = dirección                          las señales del jugador N solo cuentan si ese byte no es 0
-    ///   jugando  = dirección                          lo mismo para todos los jugadores a la vez
+    ///   jugandoN = dirección [&amp; máscara] [= valor]   las señales del jugador N solo cuentan si ese byte no es 0
+    ///              (o, con "= valor", si vale exactamente eso; con "!= valor", si vale cualquier otra cosa)
+    ///   jugando  = dirección [&amp; máscara] [= valor]   lo mismo para todos los jugadores a la vez
+    /// Si un juego tiene varias versiones que anotan lo mismo en sitios distintos, cada una de las otras va
+    /// en su sección [Memoria.Perfil.Versión], con su propio "jugando" (que es lo que dice cuál está
+    /// cargada) y sus señales; "proceso" y "md5" son los de [Memoria.Perfil].
     /// Un motorN, disparoN o golpeN admite varias señales separadas por comas: vale cualquiera de ellas.
+    /// Un jugando o jugandoN admite varias condiciones separadas por comas: tienen que cumplirse todas.
     /// Un golpe de método "nivel" vibra seguido mientras la señal siga activa (como mucho un segundo).
-    /// N es el jugador (1 a 4). En la dirección se lee UN byte. Números en hexadecimal; "base" es donde
-    /// está cargado el ejecutable; [x] es el puntero de 64 bits guardado en x. Métodos:
+    /// N es el jugador (1 a 4). En la dirección se lee UN byte; con ":2" o ":4" detrás de la dirección, un
+    /// número de 2 bytes o de 4 (el de 4, con signo; así se comparan también los números con decimales
+    /// de 4 bytes, que se ordenan igual). Números en hexadecimal; "base" es donde está cargado el
+    /// ejecutable; "base.Nombre" es la variable que el ejecutable exporta con ese nombre (los emuladores
+    /// publican así dónde tienen la memoria de la máquina emulada: no depende de la versión del
+    /// emulador); [x] es el puntero guardado en x (de 4 bytes si el juego es un programa de 32 bits,
+    /// de 8 si es de 64). Métodos:
     ///   nivel   (por omisión) activa mientras el byte (con la máscara) no sea 0; como disparo/golpe, avisa al activarse
     ///   cambia  avisa cada vez que el valor cambia a otro distinto de 0 (señales que alternan)
     ///   baja    avisa cada vez que el valor disminuye (munición, vida)
@@ -166,6 +192,129 @@ disparo1 = cambia 300987370 & C0
 disparo2 = cambia 300987370 & 30
 golpe1 = 300987371 & 06, 300987370 & 08, 300987370 & 02
 golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
+
+; Razing Storm (versión RST100): solo el arma; los demás bits de sus salidas son luces de la cabina.
+; Solo cuenta con el juego cargado (el texto NBGI de su placa de E/S en su sitio).
+[Memoria.RazingStorm]
+proceso = rpcs3
+jugando = 300D044A8 = 4E, 300D044A9 = 42, 300D044AA = 47, 300D044AB = 49
+disparo1 = cambia 300D043C8 & C0
+disparo2 = cambia 300D043C8 & 30
+
+; Time Crisis 4 (System Super 256, emulador PCSX2x6; versión TSF100 del juego). El emulador descarta
+; las órdenes de retroceso y el juego tampoco las anota en un sitio conocido: un disparo es cada vez
+; que baja la munición de una de las cuatro armas y un golpe cada vez que baja la vida. Todo está en
+; la memoria de la consola emulada, que el emulador publica en su variable EEmem. Solo cuenta con el
+; juego cargado (el texto TSF100 en su sitio) y en partida (estado 3).
+[Memoria.timecrs4]
+proceso = pcsx2-qtx64-avx2, pcsx2-qtx64
+jugando = [base.EEmem]+5ABEC0 = 54, [base.EEmem]+5ABEC3 = 31, [base.EEmem]+5ABEC5 = 30, [base.EEmem]+5ACB58 = 3
+disparo1 = baja [base.EEmem]+A6D9C4, baja [base.EEmem]+A6D9C8, baja [base.EEmem]+A6D9CC, baja [base.EEmem]+A6D9D0
+golpe1 = baja [base.EEmem]+A6D854
+
+; Time Crisis 3 (System 246, emulador PCSX2x6). Igual que el 4: un disparo cada vez que baja la
+; munición de una de las cuatro armas y un golpe cada vez que baja la vida, con el juego cargado y en
+; partida (estado 1). Cada versión del juego lo guarda en un sitio: la sección principal es la TST1
+; (Japón, texto TST-01A) y las otras dos, la TST2 (exportación) y la TST3 (Estados Unidos).
+[Memoria.timecrs3]
+proceso = pcsx2-qtx64-avx2, pcsx2-qtx64
+jugando = [base.EEmem]+348D80 = 54, [base.EEmem]+348D84 = 30, [base.EEmem]+348D85 = 31, [base.EEmem]+348D86 = 41, [base.EEmem]+3776B8 = 1
+disparo1 = baja [base.EEmem]+187A534, baja [base.EEmem]+187A538, baja [base.EEmem]+187A53C, baja [base.EEmem]+187A540
+golpe1 = baja [base.EEmem]+187A3C0
+
+[Memoria.timecrs3.TST2]
+jugando = [base.EEmem]+34B630 = 54, [base.EEmem]+34B634 = 30, [base.EEmem]+34B635 = 32, [base.EEmem]+34B636 = 41, [base.EEmem]+37A138 = 1
+disparo1 = baja [base.EEmem]+187D034, baja [base.EEmem]+187D038, baja [base.EEmem]+187D03C, baja [base.EEmem]+187D040
+golpe1 = baja [base.EEmem]+187CEC0
+
+[Memoria.timecrs3.TST3]
+jugando = [base.EEmem]+34AB90 = 54, [base.EEmem]+34AB94 = 30, [base.EEmem]+34AB95 = 33, [base.EEmem]+34AB96 = 41, [base.EEmem]+3795B8 = 1
+disparo1 = baja [base.EEmem]+187C434, baja [base.EEmem]+187C438, baja [base.EEmem]+187C43C, baja [base.EEmem]+187C440
+golpe1 = baja [base.EEmem]+187C2C0
+
+; Time Crisis 5 (ES3X, TimeCrisisGame-Win64-Shipping.exe original). El arma, como en los juegos de
+; System 357: dos bits que se alternan con cada bala; por si TeknoParrot no los moviera, también cuenta
+; cada bala que baja de la munición. Un golpe cada vez que baja la vida.
+[Memoria.TC5]
+proceso = TimeCrisisGame-Win64-Shipping
+md5 = 5297b9296708d4f83181f244ee2bc3db
+disparo1 = cambia base+18609B8 & C0, baja [[[[[base+185BE18]+1C]+8]+70]+1FC]+170
+golpe1 = baja [[[[[base+185BE18]+1C]+8]+70]+1FC]+10
+
+; Juegos de Linux (Lindbergh, Raw Thrills) con el cargador ElfLdr2 de TeknoParrot: el juego va dentro de
+; BudgieLoader.exe, en sus direcciones de siempre. Como ese ejecutable no dice qué juego lleva, la ficha
+; solo cuenta si en un punto de su código están los bytes de la versión conocida.
+; Too Spicy (apacheM.elf): el retroceso del arma, un bit de las salidas de la cabina, y un golpe cada vez
+; que baja la vida. Solo en partida (no en la demostración).
+[Memoria.2SpicyElf2]
+proceso = BudgieLoader
+jugando = 82EFC63 = B8, 82EFC64 = 30, 82EFC65 = 24, [867B10C]+27, [867B10C]+2D = 1
+disparo1 = [A89F944] & 40
+golpe1 = baja [867B10C]+78
+
+; Terminator Salvation (versión 1.25). El juego no anota el retroceso (TeknoParrot no emula la placa del
+; arma): un disparo es cada vez que baja la munición y un golpe cada vez que baja la vida, en partida
+; (estado 1) y con ese jugador jugando (3). Las armas de munición infinita no avisan.
+[Memoria.Terminator]
+proceso = BudgieLoader
+jugando = 811F6A0 = 83, 811F6A1 = 2C, 811F6A2 = B5, 88CD028:4 = 1
+jugando1 = 88CC240:4 = 3
+jugando2 = 88CC2BC:4 = 3
+disparo1 = baja 88DBF68:4
+disparo2 = baja 88DBF7C:4
+golpe1 = baja 88CC298:4
+golpe2 = baja 88CC314:4
+
+; Haunted Museum (Taito Type X2, game.exe 1.00 JPN): el motor del arma, un bit por jugador de las salidas
+; de la cabina, y un golpe cada vez que baja la vida (un número con decimales) de quien está jugando.
+[Memoria.HauntedMuseum]
+proceso = game
+md5 = ea27e06f3f918697fe9f924e728f5e80
+jugando1 = base+975EB0 = 1
+jugando2 = base+975EF4 = 1
+motor1 = base+1E27022 & 04
+motor2 = base+1E27022 & 02
+golpe1 = baja base+975F6C:4
+golpe2 = baja base+975F8C:4
+
+; Haunted Museum II (game.exe del volcado de Fright Fear Land): el retroceso y el motor del arma, dos
+; bits por jugador de las salidas de la cabina, y un golpe cada vez que baja la vida.
+[Memoria.HauntedMuseumII]
+proceso = game
+md5 = 8372323ffceebfd064707064ac00c043, 264d671b83282a09701b27f2249c5d0d
+jugando1 = base+C37364 = 1
+jugando2 = base+C3736C = 1
+disparo1 = base+2B140B4 & 20
+disparo2 = base+2B140B4 & 10
+motor1 = base+2B140B6 & 04
+motor2 = base+2B140B6 & 02
+golpe1 = baja base+C39C88:4
+golpe2 = baja base+C39C94:4
+
+; Castlevania: The Arcade (HCV.exe del 22-4-2009). La cabina solo tiene luces: un golpe cada vez que
+; baja la vida y un disparo cada vez que se gasta un arma secundaria. El látigo vibra por botón
+; ([Vibracion.Castlevania] origen = ambos). Sin partida, la vida vale 10000 (2710).
+[Memoria.Castlevania]
+proceso = HCV
+md5 = 8a6dd00e254df6ad68a944da8add6235
+jugando1 = base+326B48:4 != 2710
+jugando2 = base+326D08:4 != 2710
+disparo1 = baja base+326B58
+disparo2 = baja base+326D18
+golpe1 = baja base+326B48:4
+golpe2 = baja base+326D08:4
+
+; Lethal Enforcers 3 (game.exe original del 15-4-2005). El retroceso no se puede leer sin tocar el juego,
+; así que el gatillo vibra por botón ([Vibracion.LethalEnforcers3] origen = ambos); de la memoria sale
+; el golpe: cada vez que baja la vida, en partida (escena 17) y con ese jugador jugando.
+[Memoria.LethalEnforcers3]
+proceso = game
+md5 = 1d338c452c7b087bc7aad823a74bb023
+jugando = base+294234 = 11
+jugando1 = base+2945D0 = 1
+jugando2 = base+2945D4 = 1
+golpe1 = baja [base+2945C8]+6C:4
+golpe2 = baja [base+2945CC]+6C:4
 ";
 
     public const int Players = 4;
@@ -182,20 +331,105 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
         public Effect Effect;
         public Method Method;
         public int Player;
+        public int Version;        // índice en _versions
         public Address Where = null!;
-        public int Mask = 0xFF;
-        public int Last = -1;      // -1 = todavía no se ha podido leer
+        public int Size = 1;
+        public long Mask = -1;     // -1 = sin máscara
+        public long Last = Unread;
         public bool Active;
         public int Events;
         public ulong Since, ActiveMs;
+    }
+
+    /// <summary>Valor de una señal que todavía no se ha podido leer.</summary>
+    private const long Unread = long.MinValue;
+
+    /// <summary>"dirección[:tamaño]": lo que hay antes de los dos puntos y cuántos bytes se leen (1, 2 o 4).</summary>
+    private static Address Sized(string text, out int size)
+    {
+        size = 1;
+        int colon = text.LastIndexOf(':');
+        if (colon >= 0)
+        {
+            string digits = text[(colon + 1)..].Trim();
+            if (digits is not ("1" or "2" or "4")) throw new FormatException("detrás de \":\" va el tamaño en bytes: 1, 2 o 4");
+            size = digits[0] - '0';
+            text = text[..colon];
+        }
+        return Address.Parse(text);
+    }
+
+    /// <summary>Un número escrito en la ficha, como lo daría una lectura de ese tamaño (el de 4 bytes, con signo).</summary>
+    private static long Typed(string text, int size)
+    {
+        ulong value = Address.Hex(text);
+        return size == 4 ? (int)(uint)value : size == 2 ? (ushort)value : (byte)value;
+    }
+
+    /// <summary>
+    /// Una condición de "jugando": el valor (con la máscara) no es 0 o, con "= valor", vale eso o, con
+    /// "!= valor", no lo vale.
+    /// </summary>
+    private sealed class Gate
+    {
+        public Address Where = null!;
+        public int Size = 1;
+        public long Mask = -1;
+        public long Equal;
+        public bool HasEqual, Not;
+
+        public static List<Gate> Parse(string value)
+        {
+            var list = new List<Gate>();
+            foreach (var one in value.Split(','))
+            {
+                var gate = new Gate();
+                string text = one, equal = "", mask = "";
+                int eq = text.IndexOf('=');
+                if (eq >= 0)
+                {
+                    gate.HasEqual = true;
+                    equal = text[(eq + 1)..];
+                    gate.Not = eq > 0 && text[eq - 1] == '!';
+                    text = text[..(gate.Not ? eq - 1 : eq)];
+                }
+                int amp = text.IndexOf('&');
+                if (amp >= 0) { mask = text[(amp + 1)..]; text = text[..amp]; }
+                gate.Where = Sized(text, out gate.Size);
+                if (amp >= 0) gate.Mask = (long)Address.Hex(mask);
+                if (gate.HasEqual) gate.Equal = Typed(equal, gate.Size);
+                list.Add(gate);
+            }
+            return list;
+        }
+
+        public static bool All(List<Gate>? gates, Reader reader)
+        {
+            if (gates == null) return true;
+            foreach (var gate in gates)
+            {
+                if (!reader.Value(gate.Where, gate.Size, out long value)) return false;
+                if (gate.Mask != -1) value &= gate.Mask;
+                if (!gate.HasEqual ? value == 0 : (value == gate.Equal) == gate.Not) return false;
+            }
+            return true;
+        }
     }
 
     private static readonly Lazy<Ini> BuiltInIni = new(() => Ini.Parse(BuiltIn));
 
     private readonly object _lock = new();
     private readonly List<Signal> _signals = new();
-    private readonly Address?[] _gates = new Address?[Players];
-    private Address? _gateAll;
+    /// <summary>Una versión del juego: sus condiciones de "jugando" y si se la ha visto cargada.</summary>
+    private sealed class Version
+    {
+        public string Name = "";
+        public List<Gate>? All;
+        public readonly List<Gate>?[] Players = new List<Gate>?[GameSignals.Players];
+        public bool Seen;
+    }
+
+    private readonly List<Version> _versions = new();
     private readonly List<string> _md5 = new();
     private readonly Reader _reader = new();
     private IGameMemory? _memory;
@@ -207,6 +441,9 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
     private long _total;
 
     public string ProcessName { get; private set; } = "";
+    /// <summary>El ejecutable (o los posibles ejecutables) del juego, para el registro.</summary>
+    public string ProcessLabel => string.Join(" o ", ProcessName.Split(',').Select(n => n.Trim()).Where(n => n.Length != 0)
+        .Select(n => n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n : n + ".exe"));
     /// <summary>Líneas de la ficha que no se han entendido.</summary>
     public readonly List<string> Errors = new();
     public int Count => _signals.Count;
@@ -227,24 +464,41 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
     public static GameSignals? FromIni(Ini userIni, string profileName)
     {
         string section = "Memoria." + profileName;
-        var keys = userIni.Section(section);
-        bool user = keys != null;
-        keys ??= BuiltInIni.Value.Section(section);
+        bool user = userIni.Section(section) != null;
+        var source = user ? userIni : BuiltInIni.Value;
+        var keys = source.Section(section);
         if (keys == null) return null;
         var result = new GameSignals { FromUserIni = user };
+        result.Read(keys, "");
+        // las otras versiones del juego: [Memoria.Perfil.Versión]
+        foreach (var name in source.SectionNames)
+            if (name.Length > section.Length + 1 && name.StartsWith(section + ".", StringComparison.OrdinalIgnoreCase) && source.Section(name) is { } more)
+                result.Read(more, name[(section.Length + 1)..].Trim());
+        if (result.ProcessName.Length == 0) { result.Errors.Add("falta \"proceso = nombre del ejecutable del juego\""); result._signals.Clear(); }
+        return result;
+    }
+
+    private void Read(Dictionary<string, string> keys, string versionName)
+    {
+        var result = this;
+        var version = new Version { Name = versionName };
+        int index = _versions.Count;
+        _versions.Add(version);
+        string label = versionName.Length == 0 ? "" : versionName + " ";
         foreach (var (rawKey, value) in keys)
         {
             string key = rawKey.Trim().ToLowerInvariant();
-            if (key == "proceso") { result.ProcessName = value.Trim(); continue; }
+            if (key == "proceso") { if (index == 0) result.ProcessName = value.Trim(); continue; }
             if (key == "md5")
             {
-                foreach (var hash in value.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries)) result._md5.Add(hash.Trim().ToLowerInvariant());
+                if (index == 0)
+                    foreach (var hash in value.Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries)) result._md5.Add(hash.Trim().ToLowerInvariant());
                 continue;
             }
             if (key == "jugando")
             {
-                try { result._gateAll = Address.Parse(value); }
-                catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
+                try { version.All = Gate.Parse(value); }
+                catch (FormatException ex) { result.Errors.Add("\"" + label + rawKey + " = " + value + "\": " + ex.Message); }
                 continue;
             }
             int digits = key.Length;
@@ -252,21 +506,21 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
             string word = key[..digits];
             if (!int.TryParse(key[digits..], NumberStyles.None, CultureInfo.InvariantCulture, out int player) || player < 1 || player > Players)
             {
-                result.Errors.Add("\"" + rawKey + "\": falta el número de jugador (1 a " + Players + ") o la clave no existe");
+                result.Errors.Add("\"" + label + rawKey + "\": falta el número de jugador (1 a " + Players + ") o la clave no existe");
                 continue;
             }
             try
             {
-                if (word == "jugando") { result._gates[player - 1] = Address.Parse(value); continue; }
+                if (word == "jugando") { version.Players[player - 1] = Gate.Parse(value); continue; }
                 Effect effect;
                 if (word == "motor") effect = Effect.Motor;
                 else if (word == "disparo") effect = Effect.Shot;
                 else if (word == "golpe") effect = Effect.Hit;
-                else { result.Errors.Add("\"" + rawKey + "\": clave desconocida (valen proceso, motorN, disparoN, golpeN, jugandoN)"); continue; }
+                else { result.Errors.Add("\"" + label + rawKey + "\": clave desconocida (valen proceso, motorN, disparoN, golpeN, jugandoN)"); continue; }
                 int copy = 0;
                 foreach (var one in value.Split(','))
                 {
-                    var signal = new Signal { Key = copy++ == 0 ? key : key + "(" + copy + ")", Effect = effect, Player = player - 1 };
+                    var signal = new Signal { Key = label + (copy++ == 0 ? key : key + "(" + copy + ")"), Effect = effect, Player = player - 1, Version = index };
                     string text = one.Trim();
                     int space = text.IndexOfAny(new[] { ' ', '\t' });
                     string first = (space < 0 ? text : text[..space]).ToLowerInvariant();
@@ -278,19 +532,17 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
                     int amp = text.IndexOf('&');
                     if (amp >= 0)
                     {
-                        signal.Mask = (int)(Address.Hex(text[(amp + 1)..]) & 0xFF);
+                        signal.Mask = (long)Address.Hex(text[(amp + 1)..]);
                         text = text[..amp];
                     }
-                    signal.Where = Address.Parse(text);
+                    signal.Where = Sized(text, out signal.Size);
                     // un motor solo tiene sentido con una señal de nivel; con las otras, cada aviso es un pulso
                     if (signal.Effect == Effect.Motor && signal.Method != Method.Level) signal.Effect = Effect.Shot;
                     result._signals.Add(signal);
                 }
             }
-            catch (FormatException ex) { result.Errors.Add("\"" + rawKey + " = " + value + "\": " + ex.Message); }
+            catch (FormatException ex) { result.Errors.Add("\"" + label + rawKey + " = " + value + "\": " + ex.Message); }
         }
-        if (result.ProcessName.Length == 0) { result.Errors.Add("falta \"proceso = nombre del ejecutable del juego\""); result._signals.Clear(); }
-        return result;
     }
 
     /// <summary>
@@ -316,7 +568,7 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
         lock (_lock)
         {
             if (_disposed || _memory != null) return false;
-            foreach (var signal in _signals) { signal.Last = -1; signal.Active = false; }
+            foreach (var signal in _signals) { signal.Last = Unread; signal.Active = false; }
             Array.Clear(_motor);
             _nextAlive = 0;
             _everAttached = true;
@@ -339,24 +591,31 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
                 if (!memory.Alive) { Detach(now); return; }
             }
             _reader.Begin(memory);
-            Span<bool> playing = stackalloc bool[Players];
-            bool anyone = _gateAll == null || (_reader.Byte(_gateAll, out int all) && all != 0);
-            for (int p = 0; p < Players; p++)
-                playing[p] = anyone && (_gates[p] == null || (_reader.Byte(_gates[p]!, out int gate) && gate != 0));
+            Span<bool> playing = stackalloc bool[_versions.Count * Players];
+            for (int v = 0; v < _versions.Count; v++)
+            {
+                var version = _versions[v];
+                bool anyone = Gate.All(version.All, _reader);
+                if (anyone) version.Seen = true;
+                for (int p = 0; p < Players; p++)
+                    playing[v * Players + p] = anyone && Gate.All(version.Players[p], _reader);
+            }
             Span<bool> motor = stackalloc bool[Players];
             Span<bool> held = stackalloc bool[Players];
             foreach (var signal in _signals)
             {
-                int value = -1;
-                if (playing[signal.Player] && _reader.Byte(signal.Where, out int raw)) value = raw & signal.Mask;
+                long value = Unread;
+                if (playing[signal.Version * Players + signal.Player] && _reader.Value(signal.Where, signal.Size, out long raw))
+                    value = signal.Mask == -1 ? raw : raw & signal.Mask;
+                bool read = value != Unread, before = signal.Last != Unread;
                 bool active = false, fired = false;
                 switch (signal.Method)
                 {
-                    case Method.Level: active = value > 0; fired = active && signal.Last == 0; break;
+                    case Method.Level: active = read && value != 0; fired = active && signal.Last == 0; break;
                     // (también desde 0: es como están los bits antes del primer disparo de la partida)
-                    case Method.Changes: fired = value > 0 && signal.Last >= 0 && value != signal.Last; break;
-                    case Method.Drops: fired = value >= 0 && signal.Last >= 0 && value < signal.Last; break;
-                    case Method.Rises: fired = value >= 0 && signal.Last >= 0 && value > signal.Last; break;
+                    case Method.Changes: fired = read && value != 0 && before && value != signal.Last; break;
+                    case Method.Drops: fired = read && before && value < signal.Last; break;
+                    case Method.Rises: fired = read && before && value > signal.Last; break;
                 }
                 signal.Last = value;
                 if (signal.Effect == Effect.Motor)
@@ -393,7 +652,7 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
         {
             if (signal.Active) signal.ActiveMs += now - signal.Since;
             signal.Active = false;
-            signal.Last = -1;
+            signal.Last = Unread;
         }
         Array.Clear(_motor);
         Array.Clear(_hitHeld);
@@ -410,8 +669,11 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
             if (!_everAttached) return null;
             ulong now = Clock.Ms;
             var parts = new List<string>();
+            // con varias versiones del juego solo se cuenta la que estaba cargada (o la principal, si ninguna)
+            bool several = _versions.Count > 1, anySeen = several && _versions.Any(v => v.All != null && v.Seen);
             foreach (var signal in _signals)
             {
+                if (several && (anySeen ? !(_versions[signal.Version].All != null && _versions[signal.Version].Seen) : signal.Version != 0)) continue;
                 if (signal.Effect == Effect.Motor)
                 {
                     ulong ms = signal.ActiveMs + (signal.Active ? now - signal.Since : 0);
@@ -453,6 +715,12 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
         private sealed class ModuleBase : Address
         {
             public override bool Resolve(Reader reader, out ulong value) { value = reader.Base; return true; }
+        }
+
+        private sealed class Exported : Address
+        {
+            public string Name = "";
+            public override bool Resolve(Reader reader, out ulong value) => reader.Export(Name, out value);
         }
 
         private sealed class Sum : Address
@@ -526,7 +794,14 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
             else if (string.Compare(text, position, "base", 0, 4, StringComparison.OrdinalIgnoreCase) == 0)
             {
                 position += 4;
-                node = new ModuleBase();
+                if (position < text.Length && text[position] == '.')
+                {
+                    int start = ++position;
+                    while (position < text.Length && (char.IsAsciiLetterOrDigit(text[position]) || text[position] == '_')) position++;
+                    if (position == start) throw new FormatException("falta el nombre de la variable detrás de \"base.\"");
+                    node = new Exported { Name = text[start..position] };
+                }
+                else node = new ModuleBase();
             }
             else node = new Constant { Value = Number(text, ref position) };
             while (true)
@@ -546,26 +821,80 @@ golpe2 = 300987371 & 06, 300987370 & 04, 300987370 & 01
         private readonly Dictionary<ulong, ulong> _pointers = new();
         private readonly byte[] _buffer = new byte[8];
 
+        private readonly Dictionary<string, ulong> _exports = new();
+
         public ulong Base => _memory.Base;
 
-        public void Begin(IGameMemory memory) { _memory = memory; _pointers.Clear(); }
+        public void Begin(IGameMemory memory)
+        {
+            if (!ReferenceEquals(memory, _memory)) _exports.Clear();
+            _memory = memory;
+            _pointers.Clear();
+        }
+
+        /// <summary>
+        /// Dirección de una variable que el ejecutable exporta por su nombre (se busca una sola vez por
+        /// proceso, en la tabla de exportaciones de su imagen cargada, como hace U-Shoot con PCSX2x6).
+        /// </summary>
+        public bool Export(string name, out ulong value)
+        {
+            if (!_exports.TryGetValue(name, out value)) _exports[name] = value = FindExport(name);
+            return value != 0;
+        }
+
+        private ulong FindExport(string name)
+        {
+            ulong image = _memory.Base;
+            Span<byte> header = stackalloc byte[0x400];
+            if (image == 0 || !_memory.Read(image, header)) return 0;
+            int pe = BitConverter.ToInt32(header[0x3C..]);
+            if (pe <= 0 || pe > header.Length - 0x90 || header[pe] != 'P' || header[pe + 1] != 'E') return 0;
+            int magic = BitConverter.ToUInt16(header[(pe + 24)..]);
+            uint exportRva = BitConverter.ToUInt32(header[(pe + (magic == 0x20B ? 0x88 : 0x78))..]); // PE32+ o PE32
+            if (exportRva == 0) return 0;
+            Span<byte> directory = stackalloc byte[40];
+            if (!_memory.Read(image + exportRva, directory)) return 0;
+            int count = BitConverter.ToInt32(directory[24..]);
+            uint functions = BitConverter.ToUInt32(directory[28..]), names = BitConverter.ToUInt32(directory[32..]), ordinals = BitConverter.ToUInt32(directory[36..]);
+            if (count <= 0 || count > 20000 || name.Length > 200) return 0;
+            byte[] nameRvas = new byte[count * 4], nameOrdinals = new byte[count * 2];
+            if (!_memory.Read(image + names, nameRvas) || !_memory.Read(image + ordinals, nameOrdinals)) return 0;
+            Span<byte> text = stackalloc byte[name.Length + 1];
+            Span<byte> rva = stackalloc byte[4];
+            for (int i = 0; i < count; i++)
+            {
+                if (!_memory.Read(image + BitConverter.ToUInt32(nameRvas, i * 4), text) || text[name.Length] != 0) continue;
+                bool same = true;
+                for (int c = 0; c < name.Length && same; c++) same = text[c] == name[c];
+                if (!same) continue;
+                if (!_memory.Read(image + functions + 4u * BitConverter.ToUInt16(nameOrdinals, i * 2), rva)) return 0;
+                uint at = BitConverter.ToUInt32(rva);
+                return at == 0 ? 0 : image + at;
+            }
+            return 0;
+        }
 
         public bool Pointer(ulong at, out ulong value)
         {
             if (_pointers.TryGetValue(at, out value)) return value != 0;
             value = 0;
             // un puntero por debajo de 64 KB no es un puntero: el juego todavía no lo ha rellenado
-            if (at >= 0x10000 && _memory.Read(at, _buffer.AsSpan(0, 8))) value = BitConverter.ToUInt64(_buffer, 0);
+            if (at >= 0x10000)
+            {
+                if (_memory.PointerSize == 4) { if (_memory.Read(at, _buffer.AsSpan(0, 4))) value = BitConverter.ToUInt32(_buffer, 0); }
+                else if (_memory.Read(at, _buffer.AsSpan(0, 8))) value = BitConverter.ToUInt64(_buffer, 0);
+            }
             if (value < 0x10000) value = 0;
             _pointers[at] = value;
             return value != 0;
         }
 
-        public bool Byte(Address where, out int value)
+        /// <summary>El número de 1, 2 o 4 bytes que hay en esa dirección (el de 4, con signo).</summary>
+        public bool Value(Address where, int size, out long value)
         {
             value = 0;
-            if (!where.Resolve(this, out ulong at) || at < 0x10000 || !_memory.Read(at, _buffer.AsSpan(0, 1))) return false;
-            value = _buffer[0];
+            if (!where.Resolve(this, out ulong at) || at < 0x10000 || !_memory.Read(at, _buffer.AsSpan(0, size))) return false;
+            value = size == 4 ? BitConverter.ToInt32(_buffer, 0) : size == 2 ? BitConverter.ToUInt16(_buffer, 0) : _buffer[0];
             return true;
         }
     }
